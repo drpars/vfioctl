@@ -1,0 +1,835 @@
+========================================================================
+ libusb PR #1926 - first-hand run on the reporter's laptop (2026-08-24)
+========================================================================
+ NOTE FOR ENGLISH READERS
+ This is the log of the FIRST run. Its scaffolding (step titles, echo
+ labels, git messages) is Turkish, because the machine runs a Turkish
+ locale. The measurement lines themselves - the wraptest and ioctl trace
+ output - are English.
+
+ The same measurement was run again in English with LC_ALL=C:
+   docs/libusb-1926-run-2026-08-24-en.log
+ That file is NOT a translation of this one. It is a separate run, and
+ every line in it was printed by the machine.
+
+ Both runs give identical results.
+========================================================================
+
+
+========================================================================
+  libusb PR #1926 — dizüstünde birinci elden koşu
+  makine : PANTHERA-DR (7.1.9-zen1-2-zen x86_64)
+  başlangıç : 2026-08-24 11:15:48 +03
+  log    : /home/drpars/Belgeler/pars/vfioctl/kosu-2026-08-24.log
+  klon   : ~/Belgeler/libusb
+========================================================================
+
+[ bekleniyor: sohbetten adım gönderilecek ]
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 1 — step-00-kanal-testi.sh — 2026-08-24 11:16:09
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # Kanal testi — hiçbir şey yazmaz, hiçbir şey indirmez.
+  echo "Bu pencere sohbetten gelen adımları çalıştıracak."
+  echo "Her adım: KOMUT bloğu + ÇIKTI bloğu + rc, hem ekranda hem log'da."
+  echo
+  echo "kim  : $(id -un)"
+  echo "nere : $(pwd)"
+  echo "log  : /home/drpars/Belgeler/pars/vfioctl/kosu-2026-08-24.log"
+--- ÇIKTI ---
+Bu pencere sohbetten gelen adımları çalıştıracak.
+Her adım: KOMUT bloğu + ÇIKTI bloğu + rc, hem ekranda hem log'da.
+
+kim  : drpars
+nere : /home/drpars/Belgeler/pars
+log  : /home/drpars/Belgeler/pars/vfioctl/kosu-2026-08-24.log
+--- bitiş: rc=0, 2026-08-24 11:16:09 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 2 — step-02-klon.sh — 2026-08-24 11:17:05
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 2 — libusb'yi dizüstüne klonla.
+  # Yazma: ~/Belgeler/libusb (yeni dizin). Ağ: GitHub'dan salt-okuma.
+  set -o pipefail
+  
+  echo "> hedef yol boş mu:"
+  ls -d ~/Belgeler/libusb 2>&1 || echo "  (yok — beklenen)"
+  echo
+  
+  echo "> klonlanıyor..."
+  git clone --progress https://github.com/libusb/libusb.git ~/Belgeler/libusb
+  rc=$?
+  echo
+  echo "> klon sonucu: rc=$rc"
+  echo
+  
+  echo "> ne geldi:"
+  git -C ~/Belgeler/libusb log --oneline -1
+  git -C ~/Belgeler/libusb rev-parse HEAD
+  echo
+  echo "> boyut ve dosya sayısı:"
+  du -sh ~/Belgeler/libusb
+  git -C ~/Belgeler/libusb ls-files | wc -l
+  echo
+  echo "> uzak:"
+  git -C ~/Belgeler/libusb remote -v
+--- ÇIKTI ---
+> hedef yol boş mu:
+ls: '/home/drpars/Belgeler/libusb' ögesine erişilemedi: Böyle bir dosya ya da dizin yok
+  (yok — beklenen)
+
+> klonlanıyor...
+Klonlama konumu: '/home/drpars/Belgeler/libusb'...
+remote: Enumerating objects: 19627, done.        
+remote: Total 19627 (delta 704), reused 531 (delta 528), pack-reused 18680 (from 4)        
+
+> klon sonucu: rc=0
+
+> ne geldi:
+9cc77779 ci: Do not trigger workflows on PR label events (#1947)
+9cc77779237ed550bc1ae0f01ed3f3ab70aec8dc
+
+> boyut ve dosya sayısı:
+9,7M	/home/drpars/Belgeler/libusb
+183
+
+> uzak:
+origin	https://github.com/libusb/libusb.git (fetch)
+origin	https://github.com/libusb/libusb.git (push)
+--- bitiş: rc=0, 2026-08-24 11:17:11 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 3 — step-03-worktree.sh — 2026-08-24 11:18:24
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 3 — PR #1926 ref'ini çek, base + head worktree'lerini kur.
+  # Yazma: klon içine ref, artı ~/Belgeler/libusb-base ve ~/Belgeler/libusb-head.
+  # Ağ: yalnız fetch (salt-okuma). İlerleme çıktısı kapalı.
+  R=~/Belgeler/libusb
+  
+  echo "> PR ref'i çekiliyor (ilerleme kapalı):"
+  git -C "$R" fetch --no-progress origin pull/1926/head:pr1926
+  echo "  rc=$?"
+  echo
+  
+  echo "> iki commit gerçekten var mı:"
+  git -C "$R" cat-file -t 3601696f && echo "  3601696f: var"
+  git -C "$R" cat-file -t e2129540 && echo "  e2129540: var"
+  echo
+  
+  echo "> worktree: base (3601696f = master, yamasız)"
+  git -C "$R" worktree add --detach ~/Belgeler/libusb-base 3601696f
+  echo "  rc=$?"
+  echo
+  
+  echo "> worktree: head (e2129540 = PR #1926, yamalı)"
+  git -C "$R" worktree add --detach ~/Belgeler/libusb-head e2129540
+  echo "  rc=$?"
+  echo
+  
+  echo "> worktree listesi:"
+  git -C "$R" worktree list
+  echo
+  
+  echo "> DOĞRULAMA — iki ağaç arasındaki fark (beklenen: 145 ekleme / 13 silme, 2 dosya):"
+  git -C "$R" diff --stat 3601696f e2129540
+  echo
+  
+  echo "> her ağacın kendi HEAD'i:"
+  printf '  base: '; git -C ~/Belgeler/libusb-base rev-parse HEAD
+  printf '  head: '; git -C ~/Belgeler/libusb-head rev-parse HEAD
+--- ÇIKTI ---
+> PR ref'i çekiliyor (ilerleme kapalı):
+Şu konumdan: https://github.com/libusb/libusb
+ * [yeni başvuru]      refs/pull/1926/head -> pr1926
+  rc=0
+
+> iki commit gerçekten var mı:
+commit
+  3601696f: var
+commit
+  e2129540: var
+
+> worktree: base (3601696f = master, yamasız)
+Çalışma ağacı hazırlanıyor (ayrık HEAD 3601696f)
+HEAD şimdi şurada: 3601696f emscripten: fix transfer helpers and version warnings (#1936)
+  rc=0
+
+> worktree: head (e2129540 = PR #1926, yamalı)
+Çalışma ağacı hazırlanıyor (ayrık HEAD e2129540)
+HEAD şimdi şurada: e2129540 Merge branch 'master' into linux-wrap-sys-device-active-config
+  rc=0
+
+> worktree listesi:
+/home/drpars/Belgeler/libusb      9cc77779 [master]
+/home/drpars/Belgeler/libusb-base 3601696f (detached HEAD)
+/home/drpars/Belgeler/libusb-head e2129540 (detached HEAD)
+
+> DOĞRULAMA — iki ağaç arasındaki fark (beklenen: 145 ekleme / 13 silme, 2 dosya):
+ libusb/core.c           |   6 +-
+ libusb/os/linux_usbfs.c | 152 ++++++++++++++++++++++++++++++++++++++++++++----
+ 2 files changed, 145 insertions(+), 13 deletions(-)
+
+> her ağacın kendi HEAD'i:
+  base: 3601696fae591a4236a5030ea7b42c717e610aa5
+  head: e2129540487778c9ebb88ffda6126da08fc5e024
+--- bitiş: rc=0, 2026-08-24 11:18:25 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 4 — step-04-derleme.sh — 2026-08-24 11:20:07
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 4 — iki worktree'yi de derle. Yazma: yalnız worktree içleri. Ağ: yok.
+  # configure çıktısı uzun; tam hâli ağacın içindeki configure.log'a yazılıyor,
+  # ekrana özeti geliyor. make çıktısı tam olarak basılıyor.
+  
+  echo "> önce araç zinciri var mı (salt-okuma):"
+  for t in autoconf automake libtool make gcc; do
+  	printf '  %-10s %s\n' "$t" "$(command -v $t || echo YOK)"
+  done
+  echo
+  
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	echo "########################################################################"
+  	echo "# $tag  ($T)"
+  	echo "#   commit: $(git -C "$T" rev-parse HEAD)"
+  	echo "########################################################################"
+  
+  	echo "> bootstrap.sh"
+  	( cd "$T" && ./bootstrap.sh > bootstrap.log 2>&1 )
+  	echo "  rc=$?  (tam çıktı: $T/bootstrap.log, $(wc -l < "$T/bootstrap.log") satır)"
+  
+  	echo "> configure --disable-udev"
+  	mkdir -p "$T/b"
+  	( cd "$T/b" && ../configure --disable-udev > configure.log 2>&1 )
+  	rc=$?
+  	echo "  rc=$rc  (tam çıktı: $T/b/configure.log, $(wc -l < "$T/b/configure.log") satır)"
+  	echo "  --- configure özeti (son 12 satır) ---"
+  	tail -12 "$T/b/configure.log" | sed 's/^/  /'
+  
+  	echo "> make -j6 CFLAGS=\"-O2 -Wall -Wextra -Werror\"   (tam çıktı aşağıda)"
+  	( cd "$T/b" && make -j6 CFLAGS="-O2 -Wall -Wextra -Werror" 2>&1 ) | sed 's/^/  /'
+  	echo "  make rc=${PIPESTATUS[0]}"
+  
+  	echo "> kütüphane doğdu mu:"
+  	ls -la "$T/b/libusb/.libs/libusb-1.0.so"* 2>&1 | sed 's/^/  /'
+  	echo
+  done
+  
+  echo "> DOĞRULAMA — iki ağacın da uyarısı sıfır olmalı (-Werror zaten düşürürdü):"
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	touch "$T/libusb/os/linux_usbfs.c"
+  	n=$( cd "$T/b" && make V=1 CFLAGS="-O2 -Wall -Wextra -Werror" 2>&1 | grep -c 'warning:' )
+  	echo "  $tag: warning: satırı = $n"
+  done
+--- ÇIKTI ---
+> önce araç zinciri var mı (salt-okuma):
+  autoconf   /usr/bin/autoconf
+  automake   /usr/bin/automake
+  libtool    /usr/bin/libtool
+  make       /usr/bin/make
+  gcc        /usr/bin/gcc
+
+########################################################################
+# base  (/home/drpars/Belgeler/libusb-base)
+#   commit: 3601696fae591a4236a5030ea7b42c717e610aa5
+########################################################################
+> bootstrap.sh
+  rc=0  (tam çıktı: /home/drpars/Belgeler/libusb-base/bootstrap.log, 33 satır)
+> configure --disable-udev
+  rc=0  (tam çıktı: /home/drpars/Belgeler/libusb-base/b/configure.log, 141 satır)
+  --- configure özeti (son 12 satır) ---
+  checking that generated files are newer than configure... done
+  configure: creating ./config.status
+  config.status: creating libusb-1.0.pc
+  config.status: creating Makefile
+  config.status: creating libusb/Makefile
+  config.status: creating examples/Makefile
+  config.status: creating tests/Makefile
+  config.status: creating doc/Makefile
+  config.status: creating doc/doxygen.cfg
+  config.status: creating config.h
+  config.status: executing depfiles commands
+  config.status: executing libtool commands
+> make -j6 CFLAGS="-O2 -Wall -Wextra -Werror"   (tam çıktı aşağıda)
+  make  all-recursive
+  make[1]: Entering directory '/home/drpars/Belgeler/libusb-base/b'
+  Making all in libusb
+  make[2]: Entering directory '/home/drpars/Belgeler/libusb-base/b/libusb'
+    GEN      regen-version-describe
+  make  all-am
+  make[3]: Entering directory '/home/drpars/Belgeler/libusb-base/b/libusb'
+    CC       core.lo
+    CC       descriptor.lo
+    CC       hotplug.lo
+    CC       io.lo
+    CC       strerror.lo
+    CC       sync.lo
+    CC       os/events_posix.lo
+    CC       os/threads_posix.lo
+    CC       os/linux_usbfs.lo
+    CC       os/linux_netlink.lo
+    CCLD     libusb-1.0.la
+  make[3]: Leaving directory '/home/drpars/Belgeler/libusb-base/b/libusb'
+  make[2]: Leaving directory '/home/drpars/Belgeler/libusb-base/b/libusb'
+  make[2]: Entering directory '/home/drpars/Belgeler/libusb-base/b'
+  make[2]: Leaving directory '/home/drpars/Belgeler/libusb-base/b'
+  make[1]: Leaving directory '/home/drpars/Belgeler/libusb-base/b'
+  make rc=0
+> kütüphane doğdu mu:
+  lrwxrwxrwx 1 drpars drpars     19 Ağu 24 11:20 /home/drpars/Belgeler/libusb-base/b/libusb/.libs/libusb-1.0.so -> libusb-1.0.so.0.6.0
+  lrwxrwxrwx 1 drpars drpars     19 Ağu 24 11:20 /home/drpars/Belgeler/libusb-base/b/libusb/.libs/libusb-1.0.so.0 -> libusb-1.0.so.0.6.0
+  -rwxr-xr-x 1 drpars drpars 169408 Ağu 24 11:20 /home/drpars/Belgeler/libusb-base/b/libusb/.libs/libusb-1.0.so.0.6.0
+
+########################################################################
+# head  (/home/drpars/Belgeler/libusb-head)
+#   commit: e2129540487778c9ebb88ffda6126da08fc5e024
+########################################################################
+> bootstrap.sh
+  rc=0  (tam çıktı: /home/drpars/Belgeler/libusb-head/bootstrap.log, 33 satır)
+> configure --disable-udev
+  rc=0  (tam çıktı: /home/drpars/Belgeler/libusb-head/b/configure.log, 141 satır)
+  --- configure özeti (son 12 satır) ---
+  checking that generated files are newer than configure... done
+  configure: creating ./config.status
+  config.status: creating libusb-1.0.pc
+  config.status: creating Makefile
+  config.status: creating libusb/Makefile
+  config.status: creating examples/Makefile
+  config.status: creating tests/Makefile
+  config.status: creating doc/Makefile
+  config.status: creating doc/doxygen.cfg
+  config.status: creating config.h
+  config.status: executing depfiles commands
+  config.status: executing libtool commands
+> make -j6 CFLAGS="-O2 -Wall -Wextra -Werror"   (tam çıktı aşağıda)
+  make  all-recursive
+  make[1]: Entering directory '/home/drpars/Belgeler/libusb-head/b'
+  Making all in libusb
+  make[2]: Entering directory '/home/drpars/Belgeler/libusb-head/b/libusb'
+    GEN      regen-version-describe
+  make  all-am
+  make[3]: Entering directory '/home/drpars/Belgeler/libusb-head/b/libusb'
+    CC       core.lo
+    CC       descriptor.lo
+    CC       hotplug.lo
+    CC       io.lo
+    CC       strerror.lo
+    CC       sync.lo
+    CC       os/events_posix.lo
+    CC       os/threads_posix.lo
+    CC       os/linux_usbfs.lo
+    CC       os/linux_netlink.lo
+    CCLD     libusb-1.0.la
+  make[3]: Leaving directory '/home/drpars/Belgeler/libusb-head/b/libusb'
+  make[2]: Leaving directory '/home/drpars/Belgeler/libusb-head/b/libusb'
+  make[2]: Entering directory '/home/drpars/Belgeler/libusb-head/b'
+  make[2]: Leaving directory '/home/drpars/Belgeler/libusb-head/b'
+  make[1]: Leaving directory '/home/drpars/Belgeler/libusb-head/b'
+  make rc=0
+> kütüphane doğdu mu:
+  lrwxrwxrwx 1 drpars drpars     19 Ağu 24 11:20 /home/drpars/Belgeler/libusb-head/b/libusb/.libs/libusb-1.0.so -> libusb-1.0.so.0.6.0
+  lrwxrwxrwx 1 drpars drpars     19 Ağu 24 11:20 /home/drpars/Belgeler/libusb-head/b/libusb/.libs/libusb-1.0.so.0 -> libusb-1.0.so.0.6.0
+  -rwxr-xr-x 1 drpars drpars 177704 Ağu 24 11:20 /home/drpars/Belgeler/libusb-head/b/libusb/.libs/libusb-1.0.so.0.6.0
+
+> DOĞRULAMA — iki ağacın da uyarısı sıfır olmalı (-Werror zaten düşürürdü):
+  base: warning: satırı = 0
+  head: warning: satırı = 0
+--- bitiş: rc=0, 2026-08-24 11:20:56 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 5 — step-05-harness.sh — 2026-08-24 11:22:00
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 5 — wraptest + ioctl_spy'ı her iki ağaca karşı derle.
+  # Kaynaklar pars'tan OKUNUR, kopyalanmaz. Yazma: iki worktree'ye ikili dosyalar.
+  # Hiçbir cihaza dokunulmaz, hiçbir ölçüm koşmaz.
+  KIT=/home/drpars/Belgeler/pars/vfioctl/libusb-1925-patch
+  
+  echo "> kaynaklar (yerinde okunuyor, kopyalanmıyor):"
+  ls -la "$KIT/wraptest.c" "$KIT/ioctl_spy.c" | sed 's/^/  /'
+  echo
+  
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	echo "### $tag"
+  	gcc -O1 -o "$T/wraptest" "$KIT/wraptest.c" \
+  		-I"$T/libusb" -L"$T/b/libusb/.libs" -lusb-1.0 \
+  		-Wl,-rpath,"$T/b/libusb/.libs"
+  	echo "  wraptest    rc=$?"
+  	gcc -O1 -shared -fPIC -o "$T/ioctl_spy.so" "$KIT/ioctl_spy.c" -ldl
+  	echo "  ioctl_spy   rc=$?"
+  done
+  echo
+  
+  echo "> DOĞRULAMA — her ikili KENDİ ağacının kütüphanesine mi bağlı?"
+  echo "  (yanlış bağlanırsa iki koşu aynı sonucu verir ve fark edilmez)"
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	printf '  %-5s -> ' "$tag"
+  	ldd "$T/wraptest" | grep libusb-1.0 | sed 's/^\s*//'
+  done
+  echo
+  
+  echo "> bağlanılan kütüphanelerin boyutu (farklı olmalı):"
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	printf '  %-5s %s bayt  %s\n' "$tag" \
+  		"$(stat -c %s "$T/b/libusb/.libs/libusb-1.0.so.0.6.0")" \
+  		"$(sha256sum "$T/b/libusb/.libs/libusb-1.0.so.0.6.0" | cut -c1-16)"
+  done
+--- ÇIKTI ---
+> kaynaklar (yerinde okunuyor, kopyalanmıyor):
+  -rw-r--r-- 1 drpars drpars 3833 Ağu  9 03:01 /home/drpars/Belgeler/pars/vfioctl/libusb-1925-patch/ioctl_spy.c
+  -rw-r--r-- 1 drpars drpars 5796 Ağu  9 03:01 /home/drpars/Belgeler/pars/vfioctl/libusb-1925-patch/wraptest.c
+
+### base
+  wraptest    rc=0
+  ioctl_spy   rc=0
+### head
+  wraptest    rc=0
+  ioctl_spy   rc=0
+
+> DOĞRULAMA — her ikili KENDİ ağacının kütüphanesine mi bağlı?
+  (yanlış bağlanırsa iki koşu aynı sonucu verir ve fark edilmez)
+  base  -> libusb-1.0.so.0 => /home/drpars/Belgeler/libusb-base/b/libusb/.libs/libusb-1.0.so.0 (0x00007f162c06e000)
+  head  -> libusb-1.0.so.0 => /home/drpars/Belgeler/libusb-head/b/libusb/.libs/libusb-1.0.so.0 (0x00007f881935e000)
+
+> bağlanılan kütüphanelerin boyutu (farklı olmalı):
+  base  169408 bayt  d536f2e2a8d19f39
+  head  177704 bayt  15c866c052d30150
+--- bitiş: rc=0, 2026-08-24 11:22:01 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 6 — step-06-klavye.sh — 2026-08-24 11:22:57
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 6 — klavye (0b05:19b6, 1-3) regresyon kontrolü. Ayrıcalıksız.
+  # wraptest: arayüz talep etmez, sürücü ayırmaz, reset atmaz, config yazmaz.
+  
+  echo "> cihaz:"
+  lsusb -d 0b05:19b6 | sed 's/^/  /'
+  echo "> düğüm izinleri (ACL var mı):"
+  getfacl -p /dev/bus/usb/001/002 2>/dev/null | grep -vE '^#|^$' | sed 's/^/  /'
+  echo "> kim koşuyor: $(id -un)"
+  echo
+  
+  for tag in base head; do
+  	T=~/Belgeler/libusb-$tag
+  	echo "Command: cd $tag && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc"
+  	echo "Output:"
+  	( cd "$T" && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc 2>&1 )
+  	echo
+  done
+  
+  echo "> koşu sonrası klavye sağlam mı:"
+  echo "  bConfigurationValue = $(cat /sys/bus/usb/devices/1-3/bConfigurationValue)"
+  echo "  girdi aygıtları     = $(ls /sys/bus/usb/devices/1-3/ | grep -c '^1-3:')"
+--- ÇIKTI ---
+> cihaz:
+  Bus 001 Device 002: ID 0b05:19b6 ASUSTek Computer, Inc. N-KEY Device
+> düğüm izinleri (ACL var mı):
+  user::rw-
+  user:drpars:rw-
+  group::rw-
+  mask::rw-
+  other::r--
+> kim koşuyor: drpars
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/002
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 1
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/002
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:1/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:1/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 1
+[MARK] ===== teardown =====
+
+> koşu sonrası klavye sağlam mı:
+  bConfigurationValue = 1
+  girdi aygıtları     = 1
+--- bitiş: rc=0, 2026-08-24 11:22:57 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 7 — step-07-radyo.sh — 2026-08-24 11:24:31
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 7 — radyo (8087:0032, 1-4) matrisi. root gerekiyor: düğümde ACL yok.
+  SP=/tmp/claude-1000/-home-drpars-Belgeler-pars/20007119-7d6c-43a0-9127-d7e3fbcd6fd6/scratchpad
+  
+  echo "> cihaz:"
+  lsusb -d 8087:0032 | sed 's/^/  /'
+  echo "> düğüm izinleri (ACL YOK olmalı — root'un gerekçesi):"
+  getfacl -p /dev/bus/usb/001/003 2>/dev/null | grep -vE '^#|^$' | sed 's/^/  /'
+  echo
+  echo "> koşu ÖNCESİ radyo durumu:"
+  echo "  bConfigurationValue = $(cat /sys/bus/usb/devices/1-4/bConfigurationValue)"
+  echo "  hci                 = $(ls /sys/class/bluetooth/ 2>/dev/null | tr '\n' ' ')"
+  echo "  bluetooth.service   = $(systemctl is-active bluetooth.service)"
+  echo
+  echo "########## sudo — onay penceresi şimdi açılacak ##########"
+  sudo bash "$SP/radyo-matris.sh"
+  echo "########## sudo bitti: rc=$? ##########"
+  echo
+  echo "> koşu SONRASI radyo durumu:"
+  echo "  bConfigurationValue = $(cat /sys/bus/usb/devices/1-4/bConfigurationValue)"
+  echo "  hci                 = $(ls /sys/class/bluetooth/ 2>/dev/null | tr '\n' ' ')"
+  echo "  bluetooth.service   = $(systemctl is-active bluetooth.service)"
+  rfkill list bluetooth 2>/dev/null | sed 's/^/  /'
+--- ÇIKTI ---
+> cihaz:
+  Bus 001 Device 003: ID 8087:0032 Intel Corp. AX210 Bluetooth
+> düğüm izinleri (ACL YOK olmalı — root'un gerekçesi):
+  user::rw-
+  group::rw-
+  other::r--
+
+> koşu ÖNCESİ radyo durumu:
+  bConfigurationValue = 1
+  hci                 = hci0 
+  bluetooth.service   = active
+
+########## sudo — onay penceresi şimdi açılacak ##########
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc 
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc 
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+########## sudo bitti: rc=0 ##########
+
+> koşu SONRASI radyo durumu:
+  bConfigurationValue = 1
+  hci                 = hci0 
+  bluetooth.service   = active
+  0: hci0: Bluetooth
+  	Soft blocked: no
+  	Hard blocked: no
+--- bitiş: rc=0, 2026-08-24 11:25:19 ---
+
+════════════════════════════════════════════════════════════════════════
+ ADIM 8 — step-08-karsilastirma.sh — 2026-08-24 11:41:00
+════════════════════════════════════════════════════════════════════════
+--- KOMUT ---
+  # ADIM 8 — scratchpad koşusu ile dizüstü koşusunu karşılaştır. TÜMÜYLE SALT-OKUMA.
+  SP=/tmp/claude-1000/-home-drpars-Belgeler-pars/20007119-7d6c-43a0-9127-d7e3fbcd6fd6/scratchpad
+  LOG=/home/drpars/Belgeler/pars/vfioctl/kosu-2026-08-24.log
+  W=$SP/cmp; mkdir -p "$W"
+  
+  echo "############ 1) KAYNAK — iki ağacın yama dosyaları birebir mi? ############"
+  for f in libusb/os/linux_usbfs.c libusb/core.c; do
+  	for tag in base head; do
+  		a=$SP/t-$tag/$f
+  		b=/home/drpars/Belgeler/libusb-$tag/$f
+  		if cmp -s "$a" "$b"; then r="AYNI"; else r="FARKLI"; fi
+  		printf '  %-5s %-26s %s\n' "$tag" "$(basename $f)" "$r"
+  	done
+  done
+  echo
+  
+  echo "############ 2) DAVRANIŞ — 10 koşunun çıktıları ############"
+  # dizüstü koşularını log'dan çıkar
+  awk '/ADIM 6 — step-06/,/bitiş: rc=/' "$LOG" | tr -d '\r' \
+  	| sed -n '/^Command: cd base/,/^> koşu sonrası/p' | sed '$d' > "$W/dizustu-klavye.txt"
+  awk '/ADIM 7 — step-07/,/bitiş: rc=/' "$LOG" | tr -d '\r' \
+  	| sed -n '/^Command: cd base/,/^########## sudo bitti/p' | sed '$d' > "$W/dizustu-radyo.txt"
+  
+  for kol in radyo klavye; do
+  	a=$SP/out-$( [ $kol = radyo ] && echo radio || echo keyboard ).txt
+  	b=$W/dizustu-$kol.txt
+  	printf '  %s: scratchpad %s satır / dizüstü %s satır\n' "$kol" "$(wc -l < "$a")" "$(wc -l < "$b")"
+  	if diff -q "$a" "$b" > /dev/null; then
+  		echo "    -> BİREBİR AYNI"
+  	else
+  		echo "    -> farklar:"
+  		diff "$a" "$b" | sed 's/^/       /'
+  	fi
+  done
+  echo
+  
+  echo "############ 3) İKİLİ — kütüphaneler ############"
+  echo "  (autotools yol gömer ve build-id üretir; farklılık BEKLENEN, kodla ilgisi yok)"
+  for tag in base head; do
+  	a=$SP/t-$tag/b/libusb/.libs/libusb-1.0.so.0.6.0
+  	b=/home/drpars/Belgeler/libusb-$tag/b/libusb/.libs/libusb-1.0.so.0.6.0
+  	printf '  %-5s scratchpad %s bayt  %s\n' "$tag" "$(stat -c %s "$a")" "$(sha256sum "$a" | cut -c1-16)"
+  	printf '  %-5s dizüstü    %s bayt  %s\n' "$tag" "$(stat -c %s "$b")" "$(sha256sum "$b" | cut -c1-16)"
+  	if cmp -s "$a" "$b"; then echo "        -> bayt bayt AYNI"; else
+  		echo "        -> farklı; sebebi ölçülüyor:"
+  		printf '           build-id  scratchpad %s\n' "$(readelf -n "$a" | awk '/Build ID/{print $3}')"
+  		printf '           build-id  dizüstü    %s\n' "$(readelf -n "$b" | awk '/Build ID/{print $3}')"
+  		printf '           dışa açık sembol sayısı: %s vs %s\n' \
+  			"$(nm -D --defined-only "$a" | wc -l)" "$(nm -D --defined-only "$b" | wc -l)"
+  		if diff <(nm -D --defined-only "$a" | awk '{print $NF}' | sort) \
+  		        <(nm -D --defined-only "$b" | awk '{print $NF}' | sort) > /dev/null; then
+  			echo "           sembol ADLARI: birebir aynı"
+  		else
+  			echo "           sembol ADLARI: FARKLI (gerçek sorun)"
+  		fi
+  		printf '           .text bölümü boyu: %s vs %s\n' \
+  			"$(readelf -S "$a" | awk '/ \.text/{print $6}')" \
+  			"$(readelf -S "$b" | awk '/ \.text/{print $6}')"
+  	fi
+  done
+--- ÇIKTI ---
+############ 1) KAYNAK — iki ağacın yama dosyaları birebir mi? ############
+  base  linux_usbfs.c              AYNI
+  head  linux_usbfs.c              AYNI
+  base  core.c                     AYNI
+  head  core.c                     AYNI
+
+############ 2) DAVRANIŞ — 10 koşunun çıktıları ############
+  radyo: scratchpad 196 satır / dizüstü 196 satır
+    -> BİREBİR AYNI
+  klavye: scratchpad 47 satır / dizüstü 47 satır
+    -> farklar:
+       1c1
+       < Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc 
+       ---
+       > Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+       23c23
+       < Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc 
+       ---
+       > Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+
+############ 3) İKİLİ — kütüphaneler ############
+  (autotools yol gömer ve build-id üretir; farklılık BEKLENEN, kodla ilgisi yok)
+  base  scratchpad 169408 bayt  d536f2e2a8d19f39
+  base  dizüstü    169408 bayt  d536f2e2a8d19f39
+        -> bayt bayt AYNI
+  head  scratchpad 177704 bayt  15c866c052d30150
+  head  dizüstü    177704 bayt  15c866c052d30150
+        -> bayt bayt AYNI
+--- bitiş: rc=0, 2026-08-24 11:41:00 ---

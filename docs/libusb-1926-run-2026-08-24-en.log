@@ -1,0 +1,328 @@
+========================================================================
+ libusb PR #1926 - first-hand run on the reporter's laptop
+========================================================================
+ This is a second run of the same measurement, executed in English with
+ LC_ALL=C. It is NOT a translation of the Turkish log: every line below
+ was printed by the machine during this run.
+
+ The Turkish log of the first run (clone, worktree, build) is the
+ companion file. The clone and the build are not repeated here; the
+ commands below verify their result and then repeat the measurement.
+========================================================================
+
+### 1. environment
+Command: uname -rm
+Output:
+7.1.9-zen1-2-zen x86_64
+
+Command: gcc --version
+Output:
+gcc (GCC) 16.2.1 20260810
+Copyright (C) 2026 Free Software Foundation, Inc.
+
+Command: lsusb -d 8087:0032
+Output:
+Bus 001 Device 003: ID 8087:0032 Intel Corp. AX210 Bluetooth
+
+Command: lsusb -d 0b05:19b6
+Output:
+Bus 001 Device 002: ID 0b05:19b6 ASUSTek Computer, Inc. N-KEY Device
+
+### 2. trees under test
+Command: git -C libusb-base rev-parse HEAD
+Output:
+3601696fae591a4236a5030ea7b42c717e610aa5
+
+Command: git -C libusb-head rev-parse HEAD
+Output:
+e2129540487778c9ebb88ffda6126da08fc5e024
+
+Command: git -C libusb diff --stat 3601696f e2129540
+Output:
+ libusb/core.c           |   6 +-
+ libusb/os/linux_usbfs.c | 152 ++++++++++++++++++++++++++++++++++++++++++++----
+ 2 files changed, 145 insertions(+), 13 deletions(-)
+
+### 3. build check (no warnings, -Werror)
+Command: cd base/b && make V=1 CFLAGS="-O2 -Wall -Wextra -Werror" 2>&1 | grep -c 'warning:'
+Output:
+0
+
+Command: cd head/b && make V=1 CFLAGS="-O2 -Wall -Wextra -Werror" 2>&1 | grep -c 'warning:'
+Output:
+0
+
+### 4. each harness binary links to its own tree
+Command: ldd base/wraptest | grep libusb-1.0
+Output:
+libusb-1.0.so.0 => libusb-base/b/libusb/.libs/libusb-1.0.so.0 (0x00007fd6dbe95000)
+
+Command: ldd head/wraptest | grep libusb-1.0
+Output:
+libusb-1.0.so.0 => libusb-head/b/libusb/.libs/libusb-1.0.so.0 (0x00007f9253ad2000)
+
+### 5. device under test: Intel 8087:0032 radio, sysfs 1-4 (needs root, no ACL on the node)
+Command: getfacl -p /dev/bus/usb/001/003
+Output:
+user::rw-
+group::rw-
+other::r--
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc 
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== teardown =====
+
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 0
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> -5 (LIBUSB_ERROR_NOT_FOUND)
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc 
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/003 1-4 nodisc revorder recheck
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/003
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:2/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor (again) =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 2
+[MARK] ===== teardown =====
+
+### 6. regression control: ASUS N-KEY keyboard 0b05:19b6, sysfs 1-3 (answers correctly)
+Command: cd base && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/002
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 1
+[MARK] ===== teardown =====
+
+Command: cd head && LD_PRELOAD=./ioctl_spy.so ./wraptest /dev/bus/usb/001/002 1-3 nodisc
+Output:
+== kernel's view ==
+  sysfs bConfigurationValue  = 1
+  sysfs bNumConfigurations   = 1
+[spy] open /dev/bus/usb/001/002
+
+== libusb's view (fd 3, O_RDWR) ==
+[MARK] ===== libusb_init_context (NO_DEVICE_DISCOVERY) =====
+[spy] opendir /dev/bus/usb
+[MARK] ===== libusb_wrap_sys_device =====
+[spy] ioctl fd=3 USBDEVFS nr=31 size=0
+[spy] open /sys/dev/char/189:1/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_wrap_sys_device        -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED)
+[MARK] ===== libusb_get_configuration =====
+[spy] ioctl fd=3 USBDEVFS nr=0 size=24   <-- CONTROL TRANSFER (goes on the bus)
+[spy] open /sys/dev/char/189:1/bConfigurationValue
+[spy] ioctl fd=3 USBDEVFS nr=26 size=4
+  libusb_get_configuration      -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), config = 1
+[MARK] ===== libusb_get_active_config_descriptor =====
+  libusb_get_active_config_desc -> 0 (LIBUSB_SUCCESS / LIBUSB_TRANSFER_COMPLETED), bConfigurationValue = 1, bNumInterfaces = 1
+[MARK] ===== teardown =====
+
+### 7. the radio after the runs
+Command: cat /sys/bus/usb/devices/1-4/bConfigurationValue
+Output:
+1
+
+Command: ls /sys/class/bluetooth/
+Output:
+hci0
+
+Command: systemctl is-active bluetooth.service
+Output:
+active
+
+=== end of run: 2026-08-24 09:03:30 UTC ===

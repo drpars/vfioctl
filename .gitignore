@@ -26,6 +26,10 @@ src/
 *.pkg.tar.*
 *.log
 
+# Exception: docs/ holds published measurement logs, not build scratch. They are
+# linked from upstream bug reports, so they have to be versioned and stable.
+!docs/*.log
+
 # Editor / system leftovers
 *.swp
 *~
