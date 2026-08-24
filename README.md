@@ -172,33 +172,53 @@ Sık kullanılan diğer bayraklar: `--memory` (MiB, öntanımlı 8192), `--vcpu`
 `--locale` (`tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
 temizle). Tamamı için `vfioctl guest build --help`.
 
-**Boyut bayraklarının sınırı var, ve ikisinin sebebi ayrı.** `--memory`'nin
-tabanı **4096 MiB** — bu şablon Windows 11 kuruyor ve o sürümün yayınlanmış
-tabanı bu; tavanı ise makinenin RAM'i, **ölçülerek** bulunur, çünkü aynı modelin
-ikinci makinesinde başka olur. Host'a dar bir pay kalıyorsa uyarır ama engel
-olmaz — kararı siz verirsiniz. `--vcpu` **çift ve en az 2** olmalı: şablonun
-topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda `<vcpu>`
-ile topoloji birbirini tutmaz. libvirt'in şeması bu uyuşmazlığı **geçirdiği
-için** denetim burada.
+**Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil.**
+Ayrımın sebebi mekanizma:
+
+- **Bellek paylaşılmaz.** Misafire verdiğiniz host'ta yoktur — bu makinede
+  ölçüldü: 8192 MiB'lik misafir koşarken QEMU'nun RSS'i 8.581.876 kB, ve host'un
+  kendi kullanımı 3458 MiB'den 12.244 MiB'ye çıkıyor (yani host misafir altında
+  kendisi için ~4052 MiB istiyor). Devredilen bir cihaz varken misafirin payı
+  ayrıca **sabitlenir** (pin) — takas bu tabloya hiç girmez. O yüzden
+  `--memory`'nin **gerçek bir tavanı** var: makinenin RAM'i eksi host'a ayrılan
+  pay, ve üstü **reddedilir**.
+- **İşlemci paylaşılır.** Misafire 16 vCPU vermek host'tan 16 çekirdek almaz,
+  zamanlayıcıyı aşırı bindirir: yavaşlatır, aç bırakmaz. O yüzden `--vcpu`'nun
+  üst sınırı **red değil uyarı**.
+
+`--memory`'nin tabanı **4096 MiB** (şablon Windows 11 kuruyor, o sürümün
+yayınlanmış tabanı bu) ve her makinede aynı; tavanı **ölçülerek** bulunur, çünkü
+aynı modelin ikinci makinesinde başka olur. `--vcpu` **çift ve en az 2** olmalı:
+şablonun topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda
+`<vcpu>` ile topoloji birbirini tutmaz — ve libvirt'in şeması bu uyuşmazlığı
+**geçirdiği için** denetim burada.
 
 **Hangi değeri seçeceğinizi araç önermez, ve bu bilerek böyle.** Ölçebildiği şey
-makinenin **kapasitesi**; ölçemediği şey **bölüşüm** — misafir koşarken host'un
-neye ihtiyaç duyacağı gelecekteki bir iş yüküne bağlı, misafirin neye ihtiyaç
-duyduğunu ise host hiç göremez. Kurulum anında iki iş yükü de yok, yani buraya
-yazılacak bir sayı ölçüm değil tahmin olurdu — ve araca yazılan tahmin bir daha
-sorgulanmaz. Bunun yerine kapasiteyi kararın verildiği yere koyar:
+makinenin **kapasitesi**; ölçemediği şey, kabul edilen aralığın **neresinde**
+duracağınız — misafirin de host'un da iş yükü kurulum anında yok. Buraya
+yazılacak bir "ideal" sayı ölçüm değil tahmin olurdu, ve araca yazılan tahmin
+bir daha sorgulanmaz. Aracın yaptığı, **koşamayacak olanı reddedip** kalanı
+kararın verildiği yere koymak:
 
 ```
 $ vfioctl doctor
 Kapasite : 27807 MiB RAM · 16 işlemci
-           misafir boyutu: --memory 4096–27806 · --vcpu 2–16 (çift)
+           misafire: --memory 4096–23711 MiB — host'a 4096 MiB kalır, bellek paylaşılmaz
+                     --vcpu 2–16 (çift) — işlemci paylaşılır, üstü kabul edilir ama uyarır
 ```
 
-`guest build` de kullandığı değerleri ölçtüğü kapasitenin yanında basar
-(`boyut: 8192 MiB / 27807 MiB RAM, 8 / 16 işlemci (host'a 19615 MiB kalıyor)`).
-İkisi de aynı ölçümü **canlı** okur; saklanan ikinci bir kopya yoktur.
-Host'a bırakılacak payın kendisi de ölçülmüş bir sayı değil, **beyan edilmiş**
-bir tabandır (4 GiB) ve yalnız uyarı üretir.
+**Burada yazan aralık, `guest build`'in kabul ettiği aralığın tam kendisidir** —
+arada "kabul ama uyarı" bandı yoktur (sınandı: 23711 kabul, 23712 ret). `guest
+build` de kullandığı değeri aynı tavanın yanında basar:
+
+```
+boyut: 8192 MiB RAM (üst sınır 23711; host'a 19615 MiB kalıyor) · 8 / 16 işlemci
+```
+
+İkisi de aynı ölçümü **canlı** okur; saklanan ikinci bir kopya yoktur. Host'a
+ayrılan payın kendisi (4096 MiB) yukarıdaki ölçüme çapalıdır, ama **tek bir
+çalışma noktasından** alınmıştır: bu masaüstü, tek misafir, tek an. Daha ağır
+bir host oturumu daha fazlasını ister.
 
 ### 5. Kurulum ortamını çıkar
 

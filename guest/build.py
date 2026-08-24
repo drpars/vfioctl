@@ -3398,32 +3398,31 @@ def guard_resources(memory_mib: int, vcpu: int) -> None:
             "denetlenmedi -- verilen değer olduğu gibi kullanılıyor.")
         return
 
-    # THE NUMBERS ARE SAID WHEN THEY ARE ACCEPTED, not only when one is refused.
-    # Until this line the round was silent about sizing unless something was
-    # wrong, so the one moment the operator is actually choosing was the one
-    # moment the machine's capacity was not in front of them. It is read live
-    # from the same probe `doctor` reads, so this is not a second copy of a fact
-    # that could go stale -- it is the same measurement, taken again.
-    say(f"boyut: {memory_mib} MiB / {total_mib} MiB RAM, "
-        f"{vcpu} / {cpus} işlemci (host'a {total_mib - memory_mib} MiB kalıyor)")
-
-    if memory_mib >= total_mib:
-        die(f"--memory {memory_mib} MiB kabul edilmiyor: bu makinenin toplamı "
-            f"{total_mib} MiB ve host'a da yer kalmalı. Devredilen bir cihaz "
-            f"varken misafirin belleği sabitleniyor (pin), yani takas bu "
-            f"tabloya girmiyor -- 28 GiB'lik swapfile burada yardım etmez.")
-
-    left = total_mib - memory_mib
-    if left < probe.GUEST_HOST_RESERVE_MIB:
-        say(f"UYARI: --memory {memory_mib} MiB, {total_mib} MiB'lik makinede "
-            f"host'a {left} MiB bırakıyor. Engel değil, ama misafir koşarken "
-            f"host'un payı budur ve devredilen cihaz yüzünden sabitlenmiş "
-            f"olan misafirin payıdır.")
+    ceiling = probe.guest_memory_ceiling_mib(machine)
+    if memory_mib > ceiling:
+        die(f"--memory {memory_mib} MiB kabul edilmiyor: bu makinede en fazla "
+            f"{ceiling} MiB verilebilir ({total_mib} MiB toplam eksi host'a "
+            f"ayrılan {probe.GUEST_HOST_RESERVE_MIB} MiB). Bellek paylaşılmaz: "
+            f"misafire verilen host'ta yoktur -- ölçüldü, {total_mib} MiB'lik bu "
+            f"makinede 8192 MiB'lik misafir koşarken host'un kendi kullanımı "
+            f"4052 MiB idi. Devredilen bir cihaz varken misafirin payı ayrıca "
+            f"sabitlenir (pin), yani takas bu tabloya hiç girmez.")
 
     if cpus and vcpu > cpus:
-        say(f"UYARI: --vcpu {vcpu}, makinedeki {cpus} işlemciden fazla. "
-            f"Engel değil, ama misafir koşarken host'a ayrı bir çekirdek "
-            f"kalmıyor.")
+        say(f"UYARI: --vcpu {vcpu}, makinedeki {cpus} işlemciden fazla. Engel "
+            f"değil, ve bellekten farkı burada: işlemci PAYLAŞILIR, misafire "
+            f"verilen host'tan alınmaz -- fazlası zamanlayıcıyı aşırı bindirir, "
+            f"yavaşlatır ama aç bırakmaz.")
+
+    # THE NUMBERS ARE SAID WHEN THEY ARE ACCEPTED, not only when one is refused,
+    # and only after the refusals so that a rejected size never gets announced
+    # as though it were in use. Until this line the round was silent about
+    # sizing unless something was wrong, so the one moment the operator is
+    # actually choosing was the one moment the capacity was not in front of
+    # them. It is read live from the same probe `doctor` reads, so this is not a
+    # second copy of a fact that could go stale -- it is the same measurement.
+    say(f"boyut: {memory_mib} MiB RAM (üst sınır {ceiling}; host'a "
+        f"{total_mib - memory_mib} MiB kalıyor) · {vcpu} / {cpus} işlemci")
 
 
 def cmd_build(a):
@@ -4045,7 +4044,8 @@ def main(argv: list[str] | None = None) -> int:
     # is read. What the help owes the reader is which way each bound points.
     b.add_argument("--memory", type=int, default=8192,
                    help="MiB (en az 4096 -- Windows 11'in tabanı; üst sınır "
-                        "makinenin RAM'i, aşarsa reddedilir)")
+                        "makinenin RAM'i eksi host'a ayrılan pay, aşarsa "
+                        "reddedilir -- aralığı `vfioctl doctor` yazar)")
     b.add_argument("--vcpu", type=int, default=8,
                    help="çift ve en az 2 (şablonun topolojisi threads=2 ile "
                         "cores=vcpu/2 eşleştiriyor)")

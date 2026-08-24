@@ -576,11 +576,18 @@ def report(profile_name: str | None = None) -> int:
     # machine has and what the builder will accept, and stops there.
     ceiling = probe.guest_memory_ceiling_mib(machine)
     if ceiling:
-        print(f"Kapasite : {machine.total_ram_kib // 1024} MiB RAM · "
-              f"{machine.cpu_count} işlemci")
-        print(f"           misafir boyutu: --memory "
-              f"{probe.GUEST_MIN_MEMORY_MIB}–{ceiling} · "
-              f"--vcpu 2–{max(2, machine.cpu_count)} (çift)")
+        total = machine.total_ram_kib // 1024
+        print(f"Kapasite : {total} MiB RAM · {machine.cpu_count} işlemci")
+        # The range named here is the range the builder ACCEPTS, and saying
+        # where the rest of the RAM goes is the difference between a number and
+        # an instruction. An earlier version printed total-1 as the guest's
+        # range: true arithmetic, and it read as "you may give the guest all of
+        # it", which is the one thing it does not mean.
+        print(f"           misafire: --memory {probe.GUEST_MIN_MEMORY_MIB}–"
+              f"{ceiling} MiB — host'a {probe.GUEST_HOST_RESERVE_MIB} MiB "
+              f"kalır, bellek paylaşılmaz")
+        print(f"                     --vcpu 2–{max(2, machine.cpu_count)} "
+              f"(çift) — işlemci paylaşılır, üstü kabul edilir ama uyarır")
     print()
 
     checks = run_checks(machine, p)

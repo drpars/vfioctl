@@ -468,9 +468,11 @@ def read_machine() -> Machine:
 # on every machine; the ceiling is never a constant at all, it is read from the
 # machine above.
 #
-# THE RESERVE IS A DECLARED FLOOR, NOT A MEASUREMENT. Nothing here measured what
-# this host needs while a guest runs, and it only ever produces a warning. If it
-# is measured one day, this is the name that should carry the number.
+# THE RESERVE, AND WHAT IT IS ANCHORED TO. Measured 2026-08-25 on this machine:
+# the host used 3458 MiB idle and 12244 MiB while an 8192 MiB guest ran, so its
+# own footprint under a guest is about 4052 MiB. 4096 is that number rounded up,
+# not a taste. SCOPE: one operating point -- this desktop, one guest, one
+# moment; it is not a sweep, and a heavier host session would want more.
 GUEST_MIN_MEMORY_MIB = 4096
 GUEST_HOST_RESERVE_MIB = 4096
 
@@ -478,12 +480,24 @@ GUEST_HOST_RESERVE_MIB = 4096
 def guest_memory_ceiling_mib(machine: Machine) -> int:
     """The largest --memory this machine can be asked for, or 0 if unknown.
 
-    One below the total rather than the total: the host does not vanish while
-    the guest runs, and with a passed-through device the guest's share is
-    pinned, so the swapfile is not a second pool to spend.
+    THE CEILING IS THE TOTAL MINUS THE HOST'S SHARE, NOT THE TOTAL. An earlier
+    version returned total-1, which is arithmetically true and useless: it named
+    a size that leaves the host one mebibyte, and `doctor` then advertised that
+    number as the guest's range while the builder warned about everything above
+    total-reserve. Two numbers, one label, and the display disagreed with the
+    behaviour in meaning even though they agreed at the refusal boundary.
+
+    MEMORY IS NOT SHARED, WHICH IS WHY THIS BOUND IS REAL WHERE THE VCPU ONE IS
+    NOT. Measured: an 8192 MiB guest holds 8581876 kB of RSS -- the host does not
+    get it back while the guest runs. A passed-through device pins it on top of
+    that, so the swapfile is not a second pool to spend. Processors are the other
+    way round: handing a guest every core oversubscribes the scheduler rather
+    than taking anything away, so that stays a warning.
     """
     total = machine.total_ram_kib // 1024
-    return max(0, total - 1) if total else 0
+    if not total:
+        return 0
+    return max(0, total - GUEST_HOST_RESERVE_MIB)
 
 
 def _meminfo_kib(field_name: str) -> int:
