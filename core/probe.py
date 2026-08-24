@@ -424,6 +424,15 @@ class Machine:
     kernel: str
     kvm: bool
     devices: list[PciDevice] = field(default_factory=list)
+    # What bounds a guest's size, and why it is read here rather than written
+    # into a profile: the profile says what the model IS, the machine says what
+    # this box HAS. Two G513RMs do not carry the same amount of RAM, so a
+    # hardcoded ceiling would be wrong on the second one -- the same reason
+    # vfio.conf takes the card's ids from the profile and its address from here.
+    # Zero means the read failed; a caller that bounds anything by these must
+    # treat zero as "unknown" rather than as a limit of zero.
+    total_ram_kib: int = 0
+    cpu_count: int = 0
 
     def by_ids(self, wanted: list[str]) -> list[PciDevice]:
         return [d for d in self.devices if d.ids in wanted]
@@ -446,7 +455,28 @@ def read_machine() -> Machine:
         kernel=os.uname().release,
         kvm=Path("/dev/kvm").exists(),
         devices=pci_devices(),
+        total_ram_kib=_meminfo_kib("MemTotal"),
+        cpu_count=os.cpu_count() or 0,
     )
+
+
+def _meminfo_kib(field_name: str) -> int:
+    """One /proc/meminfo field in KiB, or 0 when it cannot be read.
+
+    MemTotal rather than MemAvailable on purpose: what bounds a domain's
+    definition is the size of the machine, which does not move, and not what
+    happens to be free at the moment the definition is written.
+    """
+    text = _read(Path("/proc/meminfo"))
+    if not text:
+        return 0
+    for line in text.splitlines():
+        name, _, rest = line.partition(":")
+        if name == field_name:
+            parts = rest.split()
+            if parts and parts[0].isdigit():
+                return int(parts[0])
+    return 0
 
 
 def _drm_node_of(address: str, pattern: str) -> str | None:

@@ -172,6 +172,15 @@ Sık kullanılan diğer bayraklar: `--memory` (MiB, öntanımlı 8192), `--vcpu`
 `--locale` (`tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
 temizle). Tamamı için `vfioctl guest build --help`.
 
+**Boyut bayraklarının sınırı var, ve ikisinin sebebi ayrı.** `--memory`'nin
+tabanı **4096 MiB** — bu şablon Windows 11 kuruyor ve o sürümün yayınlanmış
+tabanı bu; tavanı ise makinenin RAM'i, **ölçülerek** bulunur, çünkü aynı modelin
+ikinci makinesinde başka olur. Host'a dar bir pay kalıyorsa uyarır ama engel
+olmaz — kararı siz verirsiniz. `--vcpu` **çift ve en az 2** olmalı: şablonun
+topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda `<vcpu>`
+ile topoloji birbirini tutmaz. libvirt'in şeması bu uyuşmazlığı **geçirdiği
+için** denetim burada.
+
 ### 5. Kurulum ortamını çıkar
 
 Misafiri kapatın, sonra:
@@ -271,6 +280,30 @@ Kalıcı ayar için `~/.config/looking-glass/client.ini`. **Kaçış tuşuna bak
 LG'nin varsayılanı Scroll Lock, ve birçok dizüstü klavyesinde o tuş fiziksel
 olarak yoktur — o hâlde yakalama modundan çıkamazsınız. `[input]` bölümüne
 klavyenizde var olan bir tuş yazın (ör. `escapeKey=KEY_INSERT`).
+
+**Ses için ana makinede yapılacak bir şey yok, ve paylaşılan bir sisteme de
+gerek yok.** Looking Glass görüntüyü paylaşımlı bellekten (kvmfr) taşır; ses
+ondan bağımsız olarak SPICE'tan gider — misafirdeki emüle ich9 HD Audio →
+`hda-duplex` → SPICE → LG'nin dahili istemcisi → ana makinenin PipeWire'ı.
+Windows o cihaza kendi inbox sürücüsünü bağlar, yani misafirin içine kurulacak
+bir sürücü de yok. **Devredilen kartın ses fonksiyonu ayrı bir yoldur** ve
+kartın konektörlerine ekran takılı olmadığı sürece uçlarının hepsi NOTPRESENT
+kalır; ses oradan gelmez.
+
+> **r78'den önce tanımlanmış domain'lerde emüle ses cihazı yoktur** ve belirti
+> sessizliktir: tanım `<audio>` taşır (libvirt onu SPICE grafiğinden kendi
+> üretir) ama bağlanacak bir cihaz yoktur. Bakmanın yolu tanımı okumak değil,
+> ne kurulacağını okumaktır:
+>
+> ```sh
+> virsh -c qemu:///system domxml-to-native --format qemu-argv \
+>   --domain win11-nvme | tr ' ' '\n' | grep -E 'hda|audiodev'
+> ```
+>
+> `ich9-intel-hda` **ve** `hda-duplex` görünmüyorsa domain'e
+> `<sound model='ich9'/>` eklenir (`virsh edit`); adres, `<codec>` ve `<audio>`
+> yazılmaz — üçünü de libvirt türetir. Yeni kurulan misafirler bunu şablondan
+> alır.
 
 ---
 

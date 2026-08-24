@@ -3338,7 +3338,107 @@ def system_nvme_target(a, address: str, *, wipes: bool):
     return ident
 
 
+# WHERE THESE TWO NUMBERS COME FROM, AND WHY ONE IS A CONSTANT AND ONE IS NOT.
+# The floor belongs to the guest operating system: this template commits to
+# Windows 11 (TPM 2.0, secure boot, libosinfo win/11), and 4 GB is that
+# edition's published minimum. It is the same on every machine, so it is
+# written here. The ceiling belongs to the machine and is therefore never
+# written here; it is read from core.probe at call time. A hardcoded ceiling
+# would be wrong on the second G513RM, which is the same reason vfio.conf takes
+# the card's ids from the profile and its address from the machine.
+#
+# THE RESERVE IS A DECLARED FLOOR, NOT A MEASUREMENT. Nothing here measured how
+# much this host needs while a guest runs; 4 GiB is a stated assumption, and it
+# only ever produces a warning, never a refusal. If it is ever measured, this
+# is the constant that should carry the number.
+WINDOWS11_MIN_MEMORY_MIB = 4096
+HOST_RESERVE_MIB = 4096
+
+
+def guard_resources(memory_mib: int, vcpu: int) -> None:
+    """Refuse a domain size that cannot be right, and warn about one that might.
+
+    WHAT THIS CLOSES, MEASURED 2026-08-24 THROUGH THE RENDERER AND libvirt's
+    OWN SCHEMA. --memory and --vcpu were plain ints with no bounds at all, and
+    the value went straight into the template. libvirt catches the loud half:
+    a negative size, a zero vcpu count and --vcpu 1 (which renders cores=0) are
+    all rejected by the schema. Four inputs passed everything:
+
+        --memory 0            a domain with no memory
+        --memory 1            1 MiB, which no operating system boots
+        --memory 999999999    976 TiB, 36000x this machine's RAM
+        --vcpu 7              <vcpu>7</vcpu> against a topology of 6
+
+    THE ODD VCPU IS THE ONE WORTH THE MOST. The template pairs threads='2' with
+    cores=vcpu//2, so the topology multiplies out to vcpu only while vcpu is
+    even; an odd count renders a definition whose two halves disagree and which
+    the schema still validates. What libvirt then does at START time was not
+    measured -- the refusal here is what makes that question moot.
+
+    REFUSALS ARE THINGS THAT CANNOT BE RIGHT; EVERYTHING ELSE WARNS. The
+    distinction is this repo's own ("only x blocks"): a guest below the guest
+    OS's floor or larger than the whole machine is never what somebody meant,
+    while 20 GiB out of 27 may well be, and an operator who is told the numbers
+    can decide. Sizing matters more here than on an ordinary VM because a
+    passed-through device makes QEMU pin guest memory, so it is neither swapped
+    nor overcommitted -- MECHANISM, NOT MEASURED IN THIS ROUND; the cheap way
+    to measure it is VmLck in the running QEMU's /proc status.
+    """
+    from core import probe
+
+    if vcpu < 2:
+        die(f"--vcpu {vcpu} kabul edilmiyor: en az 2 olmalı. Şablonun "
+            f"topolojisi cores=vcpu/2 ile threads=2 eşleşiyor, yani altındaki "
+            f"bir değer cores=0 üretir. (Bunu libvirt'in şeması da reddeder; "
+            f"burada durmasının sebebi hatanın nereden geldiğini söylemek.)")
+
+    if vcpu % 2:
+        die(f"--vcpu {vcpu} kabul edilmiyor: çift olmalı. Şablonun topolojisi "
+            f"cores=vcpu/2 ile threads=2 eşleşiyor, yani tek sayıda <vcpu> ile "
+            f"topoloji birbirini tutmuyor ({vcpu} ↔ {(vcpu // 2) * 2}). "
+            f"libvirt'in şeması bu uyuşmazlığı GEÇİRİYOR (ölçüldü), o yüzden "
+            f"denetim burada. En yakın geçerli değerler: "
+            f"{(vcpu // 2) * 2} veya {(vcpu // 2) * 2 + 2}.")
+
+    if memory_mib < WINDOWS11_MIN_MEMORY_MIB:
+        die(f"--memory {memory_mib} MiB kabul edilmiyor: bu şablon Windows 11 "
+            f"kuruyor (TPM 2.0 + secure boot) ve o sürümün yayınlanmış tabanı "
+            f"{WINDOWS11_MIN_MEMORY_MIB} MiB. Altındaki bir değer domain'i "
+            f"tanımlar ama misafiri kurmaz.")
+
+    # Once, not twice: read_machine() walks the whole PCI tree.
+    machine = probe.read_machine()
+    total_mib = machine.total_ram_kib // 1024
+    cpus = machine.cpu_count
+    if not total_mib:
+        say("UYARI: makinenin RAM toplamı okunamadı (/proc/meminfo), üst sınır "
+            "denetlenmedi -- verilen değer olduğu gibi kullanılıyor.")
+        return
+
+    if memory_mib >= total_mib:
+        die(f"--memory {memory_mib} MiB kabul edilmiyor: bu makinenin toplamı "
+            f"{total_mib} MiB ve host'a da yer kalmalı. Devredilen bir cihaz "
+            f"varken misafirin belleği sabitleniyor (pin), yani takas bu "
+            f"tabloya girmiyor -- 28 GiB'lik swapfile burada yardım etmez.")
+
+    left = total_mib - memory_mib
+    if left < HOST_RESERVE_MIB:
+        say(f"UYARI: --memory {memory_mib} MiB, {total_mib} MiB'lik makinede "
+            f"host'a {left} MiB bırakıyor. Engel değil, ama misafir koşarken "
+            f"host'un payı budur ve devredilen cihaz yüzünden sabitlenmiş "
+            f"olan misafirin payıdır.")
+
+    if cpus and vcpu > cpus:
+        say(f"UYARI: --vcpu {vcpu}, makinedeki {cpus} işlemciden fazla. "
+            f"Engel değil, ama misafir koşarken host'a ayrı bir çekirdek "
+            f"kalmıyor.")
+
+
 def cmd_build(a):
+    # THE CHEAPEST REFUSALS FIRST. This one reads two integers and one line of
+    # /proc/meminfo, so a mistyped --memory costs no image, no ISO and no probe.
+    guard_resources(a.memory, a.vcpu)
+
     # WHICH KIND OF SYSTEM DISK, AND WHY THE TWO CANNOT BE COMBINED. A domain
     # has one system disk; offering both flags at once would leave `clean` with
     # two candidates and no way to tell which one the guest boots from -- and
@@ -3948,8 +4048,15 @@ def main(argv: list[str] | None = None) -> int:
                    help="--system-nvme'deki diskte zaten kurulu bir sistem "
                         "var: domain'i onun etrafında tanımla, kurma "
                         "(ortam takılmaz, misafir başlatılmaz, diske yazılmaz)")
-    b.add_argument("--memory", type=int, default=8192, help="MiB")
-    b.add_argument("--vcpu", type=int, default=8)
+    # The bounds live in guard_resources, not here: argparse would only be able
+    # to say "out of range", and the ceiling is not knowable until the machine
+    # is read. What the help owes the reader is which way each bound points.
+    b.add_argument("--memory", type=int, default=8192,
+                   help="MiB (en az 4096 -- Windows 11'in tabanı; üst sınır "
+                        "makinenin RAM'i, aşarsa reddedilir)")
+    b.add_argument("--vcpu", type=int, default=8,
+                   help="çift ve en az 2 (şablonun topolojisi threads=2 ile "
+                        "cores=vcpu/2 eşleştiriyor)")
     b.add_argument("--locale", default="tr-TR")
     b.add_argument("--timezone", default="Turkey Standard Time")
     b.add_argument("--image-name", default=DEFAULT_IMAGE_NAME)
