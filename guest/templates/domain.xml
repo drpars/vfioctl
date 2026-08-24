@@ -210,6 +210,30 @@
       <model type='qxl' ram='65536' vram='65536' vgamem='16384' heads='1' primary='yes'/>
     </video>
 
+    <!-- SOUND IS THE ONE PIECE THE PASSED THROUGH CARD CANNOT PROVIDE. The
+         dGPU's audio function is handed over with it and Windows does
+         enumerate it, but every endpoint on it reports NOTPRESENT for as long
+         as the card's connectors have no display attached (measured
+         2026-08-12). A guest built without the element below therefore has
+         zero active render endpoints and is simply silent, on Looking Glass
+         and everywhere else.
+
+         WHY THIS IS NOT A GUEST SIDE SCRIPT, UNLIKE THE CARD. nvidia.ps1
+         exists because a passed-through GPU's inbox driver does not work: it
+         binds Microsoft Basic Display Adapter and the device sits at
+         problem=10. An emulated ich9 HDA has no such gap; Windows' inbox High
+         Definition Audio Device driver drives it, and that is exactly the
+         endpoint the working guest's sound was measured on. So the whole fix
+         is one line of domain definition and no software inside the guest.
+
+         NO audio ELEMENT AND NO codec CHILD, ON PURPOSE. libvirt derives both
+         from the spice graphics above: the defined domain comes back carrying
+         an audio backend of type spice, and QEMU is given an hda-duplex codec
+         bound to it. Writing either by hand would be a second answer to a
+         question libvirt already answers. No address either, for the reason in
+         this file's header. -->
+    <sound model='ich9'/>
+
     <memballoon model='none'/>
   </devices>
 @@IVSHMEM@@</domain>
