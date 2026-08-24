@@ -140,6 +140,7 @@ from __future__ import annotations
 import argparse
 import base64
 import getpass
+import hashlib
 import json
 import os
 import re
@@ -2418,6 +2419,9 @@ def wait_for_agent(name: str, workdir: Path, timeout_min: int) -> bool:
     start = time.time()
     deadline = start + timeout_min * 60
     next_shot = 0.0
+    last_digest = None
+    still_since = None
+    warned_frozen = False
 
     while time.time() < deadline:
         if agent_ping(name):
@@ -2435,8 +2439,35 @@ def wait_for_agent(name: str, workdir: Path, timeout_min: int) -> bool:
         now = time.time()
         if now >= next_shot:
             stamp = time.strftime("%H%M%S")
-            if screenshot(name, shots / f"{stamp}.png"):
-                say(f"  {int(now - start) // 60:>3} dk | {state} | ekran: {stamp}.png")
+            shot = shots / f"{stamp}.png"
+            if screenshot(name, shot):
+                digest = hashlib.sha256(shot.read_bytes()).hexdigest()
+                if digest == last_digest:
+                    still_since = still_since or now - 120
+                else:
+                    still_since, last_digest = None, digest
+                frozen = f" | ekran {int((now - still_since) // 60)} dk'dır aynı" \
+                    if still_since else ""
+                say(f"  {int(now - start) // 60:>3} dk | {state} | "
+                    f"ekran: {stamp}.png{frozen}")
+                # THE SCREENSHOTS WERE ALREADY BEING TAKEN AND NEVER LOOKED AT.
+                # A stopped install and a slow one both print `running`, because
+                # that is a state reading and the question is about progress. Two
+                # digests answer it for the cost of a hash. Measured 2026-08-25:
+                # a round sat on the firmware's "Press any key" fall-through for
+                # 18 of its 45 allotted minutes, six identical frames deep, and
+                # nothing said so.
+                if still_since and not warned_frozen and now - still_since >= 360:
+                    warned_frozen = True
+                    say(f"UYARI: ekran {int((now - still_since) // 60)} dakikadır "
+                        f"değişmedi. Bilinen sebep: firmware'in \"Press any key "
+                        f"to boot from CD\" penceresi kaçtı ve "
+                        f"\"No bootable option or device was found\"a düştü -- "
+                        f"dışarıdan koşan bir VM ile aynı görünür. Ekrana bakın "
+                        f"({shot}); öyleyse çare: virsh -c qemu:///system reset "
+                        f"{name} ve ~20 sn boyunca send-key {name} KEY_ENTER. "
+                        f"(Bu tur --enter-seconds ile başlatılan pencereyi "
+                        f"kaçırmış olabilir.)")
             else:
                 say(f"  {int(now - start) // 60:>3} dk | {state}")
             next_shot = now + 120
@@ -3698,11 +3729,17 @@ def cmd_build(a):
     # boot onward -- a failure that would surface days later, far from its cause.
     say(f"konsol oturumu açıldı ({', '.join(users)}); autologon yeniden yazılıyor")
     if not rearm_autologon(a.name, user, password):
-        say("TUR YARIM -- konsol oturumu açıldı ama autologon kalıcı olmadı.")
+        say("TUR YARIM -- konsol oturumu açıldı ama autologon yeniden "
+            "yazılamadı.")
         say(f"  elle: {self_cmd('guest', '--name', a.name, 'autologon')}")
         return 1
 
-    say("TUR GEÇTİ -- ajan ulaşılabilir, konsol oturumu açık, autologon kalıcı.")
+    say("TUR GEÇTİ -- ajan ulaşılabilir, konsol oturumu şu an açık, autologon "
+        "yeniden yazıldı.")
+    say("  NOT: oturum bu turdan sonra kapanabilir (OOBE temizliği; ölçüldü "
+        "2026-08-25: 49 sn). Ekrana dokunan adımlar oturumu kendi başlarında "
+        "ölçer; elle açmak için: "
+        f"{self_cmd('guest', '--name', a.name, 'autologon')}")
 
     # THE GUEST-SIDE SETUP IS OPT-IN, and the reason is the domain this round
     # builds: it carries no ivshmem device, so looking-glass.ps1 refuses at its
