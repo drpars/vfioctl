@@ -181,6 +181,25 @@ topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda `<vcp
 ile topoloji birbirini tutmaz. libvirt'in şeması bu uyuşmazlığı **geçirdiği
 için** denetim burada.
 
+**Hangi değeri seçeceğinizi araç önermez, ve bu bilerek böyle.** Ölçebildiği şey
+makinenin **kapasitesi**; ölçemediği şey **bölüşüm** — misafir koşarken host'un
+neye ihtiyaç duyacağı gelecekteki bir iş yüküne bağlı, misafirin neye ihtiyaç
+duyduğunu ise host hiç göremez. Kurulum anında iki iş yükü de yok, yani buraya
+yazılacak bir sayı ölçüm değil tahmin olurdu — ve araca yazılan tahmin bir daha
+sorgulanmaz. Bunun yerine kapasiteyi kararın verildiği yere koyar:
+
+```
+$ vfioctl doctor
+Kapasite : 27807 MiB RAM · 16 işlemci
+           misafir boyutu: --memory 4096–27806 · --vcpu 2–16 (çift)
+```
+
+`guest build` de kullandığı değerleri ölçtüğü kapasitenin yanında basar
+(`boyut: 8192 MiB / 27807 MiB RAM, 8 / 16 işlemci (host'a 19615 MiB kalıyor)`).
+İkisi de aynı ölçümü **canlı** okur; saklanan ikinci bir kopya yoktur.
+Host'a bırakılacak payın kendisi de ölçülmüş bir sayı değil, **beyan edilmiş**
+bir tabandır (4 GiB) ve yalnız uyarı üretir.
+
 ### 5. Kurulum ortamını çıkar
 
 Misafiri kapatın, sonra:

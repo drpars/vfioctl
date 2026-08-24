@@ -565,6 +565,22 @@ def report(profile_name: str | None = None) -> int:
         print(f"Profil   : {p.name} — {p.title}")
     else:
         print(f"Profil   : {paint('bu makineyi üstlenen profil yok', '33')}")
+
+    # WHY CAPACITY IS REPORTED AND THE SPLIT IS NOT. What a guest may be given
+    # is measurable here and nowhere else the operator looks; how much of it a
+    # guest SHOULD be given is a workload question, and at the moment somebody
+    # runs `guest build` neither workload exists yet -- not the host's while a
+    # guest runs, and not the guest's, which this side cannot see at all. A
+    # number printed as advice would be an unmeasured recipe, and one written
+    # into the tool is one nobody questions again. So this line says what the
+    # machine has and what the builder will accept, and stops there.
+    ceiling = probe.guest_memory_ceiling_mib(machine)
+    if ceiling:
+        print(f"Kapasite : {machine.total_ram_kib // 1024} MiB RAM · "
+              f"{machine.cpu_count} işlemci")
+        print(f"           misafir boyutu: --memory "
+              f"{probe.GUEST_MIN_MEMORY_MIB}–{ceiling} · "
+              f"--vcpu 2–{max(2, machine.cpu_count)} (çift)")
     print()
 
     checks = run_checks(machine, p)

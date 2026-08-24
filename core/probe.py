@@ -460,6 +460,32 @@ def read_machine() -> Machine:
     )
 
 
+# WHAT BOUNDS A GUEST'S SIZE, AND WHY BOTH HALVES LIVE HERE RATHER THAN IN THE
+# BUILDER. Two commands need these numbers -- `guest build` to refuse a size and
+# `doctor` to report what this machine can host -- and a constant written twice
+# is a constant that drifts once. The floor is the guest OS's (this project
+# builds Windows 11, whose published minimum is 4 GB) and is therefore the same
+# on every machine; the ceiling is never a constant at all, it is read from the
+# machine above.
+#
+# THE RESERVE IS A DECLARED FLOOR, NOT A MEASUREMENT. Nothing here measured what
+# this host needs while a guest runs, and it only ever produces a warning. If it
+# is measured one day, this is the name that should carry the number.
+GUEST_MIN_MEMORY_MIB = 4096
+GUEST_HOST_RESERVE_MIB = 4096
+
+
+def guest_memory_ceiling_mib(machine: Machine) -> int:
+    """The largest --memory this machine can be asked for, or 0 if unknown.
+
+    One below the total rather than the total: the host does not vanish while
+    the guest runs, and with a passed-through device the guest's share is
+    pinned, so the swapfile is not a second pool to spend.
+    """
+    total = machine.total_ram_kib // 1024
+    return max(0, total - 1) if total else 0
+
+
 def _meminfo_kib(field_name: str) -> int:
     """One /proc/meminfo field in KiB, or 0 when it cannot be read.
 

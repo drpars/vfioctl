@@ -3338,23 +3338,6 @@ def system_nvme_target(a, address: str, *, wipes: bool):
     return ident
 
 
-# WHERE THESE TWO NUMBERS COME FROM, AND WHY ONE IS A CONSTANT AND ONE IS NOT.
-# The floor belongs to the guest operating system: this template commits to
-# Windows 11 (TPM 2.0, secure boot, libosinfo win/11), and 4 GB is that
-# edition's published minimum. It is the same on every machine, so it is
-# written here. The ceiling belongs to the machine and is therefore never
-# written here; it is read from core.probe at call time. A hardcoded ceiling
-# would be wrong on the second G513RM, which is the same reason vfio.conf takes
-# the card's ids from the profile and its address from the machine.
-#
-# THE RESERVE IS A DECLARED FLOOR, NOT A MEASUREMENT. Nothing here measured how
-# much this host needs while a guest runs; 4 GiB is a stated assumption, and it
-# only ever produces a warning, never a refusal. If it is ever measured, this
-# is the constant that should carry the number.
-WINDOWS11_MIN_MEMORY_MIB = 4096
-HOST_RESERVE_MIB = 4096
-
-
 def guard_resources(memory_mib: int, vcpu: int) -> None:
     """Refuse a domain size that cannot be right, and warn about one that might.
 
@@ -3400,10 +3383,10 @@ def guard_resources(memory_mib: int, vcpu: int) -> None:
             f"denetim burada. En yakın geçerli değerler: "
             f"{(vcpu // 2) * 2} veya {(vcpu // 2) * 2 + 2}.")
 
-    if memory_mib < WINDOWS11_MIN_MEMORY_MIB:
+    if memory_mib < probe.GUEST_MIN_MEMORY_MIB:
         die(f"--memory {memory_mib} MiB kabul edilmiyor: bu şablon Windows 11 "
             f"kuruyor (TPM 2.0 + secure boot) ve o sürümün yayınlanmış tabanı "
-            f"{WINDOWS11_MIN_MEMORY_MIB} MiB. Altındaki bir değer domain'i "
+            f"{probe.GUEST_MIN_MEMORY_MIB} MiB. Altındaki bir değer domain'i "
             f"tanımlar ama misafiri kurmaz.")
 
     # Once, not twice: read_machine() walks the whole PCI tree.
@@ -3415,6 +3398,15 @@ def guard_resources(memory_mib: int, vcpu: int) -> None:
             "denetlenmedi -- verilen değer olduğu gibi kullanılıyor.")
         return
 
+    # THE NUMBERS ARE SAID WHEN THEY ARE ACCEPTED, not only when one is refused.
+    # Until this line the round was silent about sizing unless something was
+    # wrong, so the one moment the operator is actually choosing was the one
+    # moment the machine's capacity was not in front of them. It is read live
+    # from the same probe `doctor` reads, so this is not a second copy of a fact
+    # that could go stale -- it is the same measurement, taken again.
+    say(f"boyut: {memory_mib} MiB / {total_mib} MiB RAM, "
+        f"{vcpu} / {cpus} işlemci (host'a {total_mib - memory_mib} MiB kalıyor)")
+
     if memory_mib >= total_mib:
         die(f"--memory {memory_mib} MiB kabul edilmiyor: bu makinenin toplamı "
             f"{total_mib} MiB ve host'a da yer kalmalı. Devredilen bir cihaz "
@@ -3422,7 +3414,7 @@ def guard_resources(memory_mib: int, vcpu: int) -> None:
             f"tabloya girmiyor -- 28 GiB'lik swapfile burada yardım etmez.")
 
     left = total_mib - memory_mib
-    if left < HOST_RESERVE_MIB:
+    if left < probe.GUEST_HOST_RESERVE_MIB:
         say(f"UYARI: --memory {memory_mib} MiB, {total_mib} MiB'lik makinede "
             f"host'a {left} MiB bırakıyor. Engel değil, ama misafir koşarken "
             f"host'un payı budur ve devredilen cihaz yüzünden sabitlenmiş "
