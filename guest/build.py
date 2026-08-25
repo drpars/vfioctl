@@ -145,11 +145,13 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ElementTree
+import zlib
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -2403,6 +2405,111 @@ def reboot_and_wait(name: str, workdir: Path, timeout_min: int) -> bool:
     return False
 
 
+# HOW MANY PIXELS MAY CHANGE WHILE THE SCREEN STILL COUNTS AS FROZEN.
+# Measured 2026-08-25 on this machine, four populations, one crude metric:
+# pixels differing in ANY channel.
+#
+#   frozen, blinking firmware cursor (SeaBIOS)   18 px   <- the floor
+#   frozen, still (OVMF fall-through)             0 px
+#   live and healthy (Windows lock screen)     >= 936 px <- the ceiling
+#   progressing (Windows Setup)          >= 1,023,773 px
+#
+# Nothing measured lands between 18 and 936, so any T in that interval separates
+# every pair. 256 sits near the middle in log terms and leaves room for a cursor
+# cell in a graphical firmware console (~8x19 = 152 px), which was NOT measured.
+#
+# THE THRESHOLD DOES NOT DECIDE ANYTHING. It only stops a change this small from
+# resetting the counter; the six-minute accumulation still delivers the verdict.
+# That is why erring low is cheap: the warning is a printed line, never an
+# intervention, while a missed hang costs the whole timeout. The number the
+# earlier note carried, 11.86, was ImageMagick's AE -- which weights each
+# differing pixel by the size of the difference (18 x 168/255 = 11.8588), so a
+# threshold in that unit would depend on contrast rather than on area.
+FROZEN_TOLERANCE_PX = 256
+
+
+def _png_rgb(path: Path) -> tuple[int, int, int, bytes]:
+    """PNG -> raw pixel bytes, stdlib only, for the subset `virsh screenshot`
+    actually produces here (measured: bit depth 8, colour type 2, interlace 0).
+
+    Written by hand rather than pulling in a decoder because the tool's hard
+    dependencies are python and libvirt, and a freeze detector is not worth a
+    third. Raises for anything outside that subset; the caller falls back to
+    comparing bytes, which is what this function replaced."""
+    data = path.read_bytes()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    idat, width, height, bpp = bytearray(), 0, 0, 0
+    i = 8
+    while i < len(data):
+        length, kind = struct.unpack(">I4s", data[i:i + 8])
+        body = data[i + 8:i + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, colour, _, _, interlace = struct.unpack(
+                ">IIBBBBB", body)
+            if depth != 8 or colour not in (2, 6) or interlace:
+                raise ValueError(
+                    f"unsupported PNG: depth={depth} colour={colour} "
+                    f"interlace={interlace}")
+            bpp = 3 if colour == 2 else 4
+        elif kind == b"IDAT":
+            idat += body
+        elif kind == b"IEND":
+            break
+        i += 12 + length
+    raw = zlib.decompress(bytes(idat))
+    stride = width * bpp
+    out = bytearray(height * stride)
+    prev = bytearray(stride)
+    pos = 0
+    for y in range(height):
+        kind = raw[pos]
+        pos += 1
+        line = bytearray(raw[pos:pos + stride])
+        pos += stride
+        if kind == 1:                                   # Sub
+            for x in range(bpp, stride):
+                line[x] = (line[x] + line[x - bpp]) & 0xFF
+        elif kind == 2:                                 # Up
+            for x in range(stride):
+                line[x] = (line[x] + prev[x]) & 0xFF
+        elif kind == 3:                                 # Average
+            for x in range(stride):
+                left = line[x - bpp] if x >= bpp else 0
+                line[x] = (line[x] + ((left + prev[x]) >> 1)) & 0xFF
+        elif kind == 4:                                 # Paeth
+            for x in range(stride):
+                left = line[x - bpp] if x >= bpp else 0
+                up = prev[x]
+                upleft = prev[x - bpp] if x >= bpp else 0
+                guess = left + up - upleft
+                dl, du, dul = (abs(guess - left), abs(guess - up),
+                               abs(guess - upleft))
+                near = left if (dl <= du and dl <= dul) else (
+                    up if du <= dul else upleft)
+                line[x] = (line[x] + near) & 0xFF
+        elif kind != 0:
+            raise ValueError(f"bad PNG filter {kind}")
+        out[y * stride:(y + 1) * stride] = line
+        prev = line
+    return width, height, bpp, bytes(out)
+
+
+def frame_change(before: Path, after: Path) -> int | None:
+    """Pixels that differ between two screenshots, or None if they cannot be
+    decoded. A change in frame SIZE counts as the whole frame: the guest
+    switching resolution -- 640x480 firmware to 1280x800 Windows, measured on
+    every boot of this guest -- is progress by itself."""
+    try:
+        w1, h1, b1, a = _png_rgb(before)
+        w2, h2, b2, b = _png_rgb(after)
+    except (ValueError, zlib.error, struct.error, OSError):
+        return None
+    if (w1, h1, b1) != (w2, h2, b2):
+        return w2 * h2
+    return sum(1 for i in range(0, len(a), b1) if a[i:i + b1] != b[i:i + b1])
+
+
 def screenshot(name: str, path: Path) -> bool:
     """Measured 2026-08-05: libvirt hands back PNG for this QXL guest, not the
     PPM the man page's example implies. The extension follows what arrives, so
@@ -2419,9 +2526,10 @@ def wait_for_agent(name: str, workdir: Path, timeout_min: int) -> bool:
     start = time.time()
     deadline = start + timeout_min * 60
     next_shot = 0.0
-    last_digest = None
-    still_since = None
+    anchor: Path | None = None      # the frame the screen has not moved from
+    anchor_at = 0.0
     warned_frozen = False
+    fell_back = False
 
     while time.time() < deadline:
         if agent_ping(name):
@@ -2441,25 +2549,45 @@ def wait_for_agent(name: str, workdir: Path, timeout_min: int) -> bool:
             stamp = time.strftime("%H%M%S")
             shot = shots / f"{stamp}.png"
             if screenshot(name, shot):
-                digest = hashlib.sha256(shot.read_bytes()).hexdigest()
-                if digest == last_digest:
-                    still_since = still_since or now - 120
-                else:
-                    still_since, last_digest = None, digest
-                frozen = f" | ekran {int((now - still_since) // 60)} dk'dır aynı" \
-                    if still_since else ""
-                say(f"  {int(now - start) // 60:>3} dk | {state} | "
-                    f"ekran: {stamp}.png{frozen}")
                 # THE SCREENSHOTS WERE ALREADY BEING TAKEN AND NEVER LOOKED AT.
                 # A stopped install and a slow one both print `running`, because
-                # that is a state reading and the question is about progress. Two
-                # digests answer it for the cost of a hash. Measured 2026-08-25:
-                # a round sat on the firmware's "Press any key" fall-through for
-                # 18 of its 45 allotted minutes, six identical frames deep, and
-                # nothing said so.
-                if still_since and not warned_frozen and now - still_since >= 360:
+                # that is a state reading and the question is about progress.
+                # Measured 2026-08-25: a round sat on the firmware's "Press any
+                # key" fall-through for 18 of its 45 allotted minutes, six
+                # identical frames deep, and nothing said so.
+                #
+                # THE COMPARISON IS AGAINST THE ANCHOR, NOT THE PREVIOUS FRAME.
+                # With exact hashing the two were the same question, because
+                # identity is transitive. With a tolerance it is not: a screen
+                # creeping 200 px per sample would look still forever against
+                # its neighbour while having moved across the frame. "Still for
+                # N minutes" has to mean "not moved from where it was N minutes
+                # ago", so that is the frame kept.
+                moved, detail = True, ""
+                if anchor is not None:
+                    changed = frame_change(anchor, shot)
+                    if changed is None:
+                        if not fell_back:
+                            fell_back = True
+                            say("  (kare çözülemedi -- karşılaştırma bayt "
+                                "hash'ine düştü; imleç yanıp sönen firmware'de "
+                                "donma görünmeyebilir)")
+                        moved = (hashlib.sha256(anchor.read_bytes()).digest()
+                                 != hashlib.sha256(shot.read_bytes()).digest())
+                    else:
+                        moved = changed > FROZEN_TOLERANCE_PX
+                        if not moved and changed:
+                            detail = f", {changed} px oynadı"
+                if moved:
+                    anchor, anchor_at = shot, now
+                still = 0.0 if moved else now - anchor_at
+                frozen = (f" | ekran {int(still // 60)} dk'dır aynı{detail}"
+                          if still >= 60 else "")
+                say(f"  {int(now - start) // 60:>3} dk | {state} | "
+                    f"ekran: {stamp}.png{frozen}")
+                if not moved and not warned_frozen and still >= 360:
                     warned_frozen = True
-                    say(f"UYARI: ekran {int((now - still_since) // 60)} dakikadır "
+                    say(f"UYARI: ekran {int(still // 60)} dakikadır "
                         f"değişmedi. Bilinen sebep: firmware'in \"Press any key "
                         f"to boot from CD\" penceresi kaçtı ve "
                         f"\"No bootable option or device was found\"a düştü -- "
