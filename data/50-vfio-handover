@@ -729,6 +729,77 @@ wait_for_release() {
     return 1
 }
 
+# WHY THE REFUSAL IS CLASSIFIED INSTEAD OF BEING ONE SENTENCE. Every way
+# unload_nvidia can fail used to end in the same line -- "close whatever holds
+# /dev/nvidia0" -- and on 2026-08-30 that line sent the operator after a holder
+# that did not exist. A kernel upgrade without a reboot had taken the running
+# kernel's module tree with it (/usr/lib/modules kept only the new version), so
+# modprobe -r could not find the modules at all, while this script's own blame
+# output printed nvidia_drm refcnt=0 and an empty holders list on the same
+# second. The two causes want opposite moves from the operator -- close a
+# program, or reboot -- so the message now names the one that was measured.
+#
+# TWO INDEPENDENT SIGNALS, BOTH READ. modprobe's stderr says which wall it hit;
+# the running kernel's module tree says whether the modules exist at all. The
+# second is what turns "not found" into an instruction, and it is a plain file
+# test, so it holds when kmod rewords its errors.
+#
+# THE REMOVAL PATH PRINTS NO DIRECTORY, AND THAT MATTERS TO THE PATTERN.
+# Measured 2026-08-30 on this machine with a module name that does not exist,
+# so nothing was loaded and nothing was removed:
+#   modprobe -r zzz_nosuch_module  ->  "FATAL: Module zzz_nosuch_module not found."
+#   modprobe    zzz_nosuch_module  ->  "FATAL: Module ... not found in directory /lib/modules/<ver>"
+# This gate runs the first form. A pattern written against "not found in
+# directory" -- the line the first write-up of this failure recorded, because
+# restore_nvidia's reload had printed it four lines later -- would never match
+# here, and the message would silently stay wrong.
+#
+# UNKNOWN IS A REAL ANSWER. A stderr matching neither wall gets a line that
+# names no cause and points at the log, because naming the wrong cause is the
+# defect this replaces.
+UNLOAD_FAILURE=unknown
+
+classify_unload_failure() {
+    # in-use wins a mixed answer: a module a process still holds is the one the
+    # operator can act on, and modprobe -r walks the list in order.
+    case $1 in
+    *"is in use"*) printf 'in-use' ;;
+    *"not found"*) printf 'no-module' ;;
+    *)             printf 'unknown' ;;
+    esac
+}
+
+# /lib/modules is the path modprobe itself reports, so it is the one tested;
+# on this distribution it is a symlink to /usr/lib/modules. modules.dep rather
+# than the directory: a kernel package can leave an empty directory behind, and
+# an index that is not there is exactly what makes modprobe answer "not found".
+running_kernel_has_modules() {
+    [ -e "/lib/modules/$(uname -r)/modules.dep" ]
+}
+
+unload_failure_message() {
+    local kernel
+    kernel=$(uname -r)
+    case $UNLOAD_FAILURE in
+    in-use)
+        printf 'cannot free the dGPU -- close whatever holds /dev/nvidia0 and retry'
+        ;;
+    no-module)
+        if running_kernel_has_modules; then
+            printf 'cannot free the dGPU -- modprobe has no nvidia modules for the running kernel %s; reinstall them (dkms) or reboot' "$kernel"
+        else
+            printf 'cannot free the dGPU -- the running kernel %s has no modules left in /lib/modules, so nothing can be unloaded (upgraded without a reboot?); reboot and retry' "$kernel"
+        fi
+        ;;
+    still-loaded)
+        printf 'cannot free the dGPU -- modprobe -r succeeded but the nvidia modules are still loaded; see %s' "$VFIO_LOG"
+        ;;
+    *)
+        printf 'cannot free the dGPU -- modprobe -r failed for a reason this hook does not recognise; see %s' "$VFIO_LOG"
+        ;;
+    esac
+}
+
 # The gate the whole script rests on. Returns non-zero -- and logs who is to
 # blame -- rather than letting the caller near the PCI driver core.
 unload_nvidia() {
@@ -753,6 +824,8 @@ unload_nvidia() {
             # session with it. A non-zero exit is a failure even when the later
             # lsmod looks fine.
             log "FAIL: modprobe -r exited $rc"
+            UNLOAD_FAILURE=$(classify_unload_failure "$out")
+            log "  reason: $UNLOAD_FAILURE"
             unload_blame
             return 1
         fi
@@ -762,6 +835,8 @@ unload_nvidia() {
     nvidia_loaded || { log "all nvidia modules unloaded"; return 0; }
 
     log "FAIL: nvidia modules still loaded"
+    UNLOAD_FAILURE=still-loaded
+    log "  reason: $UNLOAD_FAILURE"
     unload_blame
     return 1
 }
@@ -899,7 +974,7 @@ prepare/begin)
     fi
     if ! unload_nvidia; then
         restore_nvidia
-        die "cannot free the dGPU -- close whatever holds /dev/nvidia0 and retry"
+        die "$(unload_failure_message)"
     fi
     if ! bind_vfio; then
         restore_nvidia
