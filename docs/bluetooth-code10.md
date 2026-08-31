@@ -116,10 +116,35 @@ TDI** + **LE Enumerator**, dördü de `OK`.
 (`/proc/<pid>/maps`'te doğrulandı); paketi değiştirmek koşan süreci
 değiştirmez — her kol için misafir kapatılıp yeniden açıldı.
 
+#### Kartlı tur ve eşleşme — aynı gün ölçüldü
+
+Yukarıdaki üç kol kartı bilerek dışarıda bıraktı. Aynı akşam tur **kart
+devredilmişken** tekrarlandı: `win11-nvme` (dGPU `01:00.0`/`01:00.1`
+`managed='no'` + fiziksel NVMe + Looking Glass ivshmem), sıcak devir grafik
+oturumun içinden, **3 sn** (`handover complete`), iki işlev de `vfio-pci`.
+
+- **Takmadan önce misafirde Bluetooth sınıfı cihaz hiç yok** — taban ölçüldü.
+- **1. kol** (sürücü o an geldi): canlı takma → `Kod 28` → 1 dk içinde dört
+  bileşen de `CM_PROB_NONE`.
+- **Eşleşme ve veri — asıl kapanan boşluk.** Misafire bir Bluetooth kulaklık
+  (Soundcore Life Q10) eşleştirildi ve **ses çaldı**: A2DP (`Avrcp Transport`
+  + kulaklık endpoint'i) ve HFP (`Hands-Free`) profillerinin ikisi de `OK`.
+  Yani yığın PnP düzeyinde değil, **uçtan uca** çalışıyor.
+- **2. kol** (sürücü zaten kurulu): `--detach` → host `btusb`/`hci0`'ı ~1 sn'de
+  geri aldı; yeniden `--attach` → **3 sn**'de `OK`, kulaklık kendiliğinden
+  yeniden bağlandı ve ses geri geldi. Yani *"sürücü yeni geldiği için düzeldi"*
+  okuması bu misafirin kendi içinde de eleniyor.
+- **Geri dönüş temiz:** `--detach` sonrası `1-4:1.0`/`:1.1` → `btusb`, `hci0`
+  host'ta; `shutdown` sonrası hook `card returned to the host`, `01:00.0` →
+  `nvidia`, `01:00.1` → `snd_hda_intel`, **3 sn**. Compositor hiç ölmedi.
+
+**Kapsam:** bu tur **tek kolludur** — kartın bir şeyi değiştirmediğini gösterir,
+libusb'nin değişken olduğunu değil; onu yukarıdaki üç kol gösteriyor. Kartlı
+turda yamasız kontrol kolu koşulmadı.
+
 **Ölçülmedi:** başka libusb sürümü (yama 1.0.30'a çivili), başka makine/mimari,
-**kartla birlikte** tam tur (ölçüm kartsız `win11-test`'te yapıldı), zaten
-çalışan cihazlarda (Razer alıcısı) yamanın regresyon getirip getirmediği, ve
-BT'nin misafirde **eşleşme/veri** düzeyinde kullanılması.
+ve zaten çalışan cihazlarda (Razer alıcısı) yamanın regresyon getirip
+getirmediği.
 
 ### Yol B — yetenek satırı (yamasız libusb'de çıkış yolu)
 
