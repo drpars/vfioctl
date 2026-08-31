@@ -464,17 +464,24 @@ Her komutun kendi yardımı var: `vfioctl <komut> --help`,
 
 ## Bilinen sorunlar
 
-**USB Bluetooth radyosu misafirde Kod 10 veriyor.** Radyo misafire devredilince
-doğru adıyla görünüyor ama başlamıyor (`CM_PROB_FAILED_START` / `0xC0000001`);
-host tarafında `btusb` hiç düşmüyor. Çözüm domain tanımına tek satır —
-`<qemu:del capability='usb-host.hostdevice'/>` — ve **vfioctl bunu yazmaz**,
-elle yazılır.
+**USB Bluetooth radyosu misafirde Kod 10 veriyor — kök sebebi bulundu, ve
+kapatılabilir.** Radyo misafire devredilince doğru adıyla görünüyor ama
+başlamıyor (`CM_PROB_FAILED_START` / `0xC0000001`); host tarafında `btusb` hiç
+düşmüyor. Kusur libusb'nin `libusb_wrap_sys_device()` yolunda —
+[issue #1925](https://github.com/libusb/libusb/issues/1925) —, düzeltme
+[PR #1926](https://github.com/libusb/libusb/pull/1926) olarak **onaylandı**
+(henüz birleşmedi). **Yamalı libusb ile libvirt'in varsayılan `hostdevice=`
+kipi çalışıyor**; ölçüldü (2026-08-31, üç kol, tek değişken libusb).
 
-Düzeltme ampirik ve tekrarlanabilir, **kök sebebi bilinmiyor**: beş açıklama
-ölçülüp elendi, kaynakta doğrulanmış ama cihazda ölçülmemiş bir aday var. Her
-USB devri bunu istemiyor — aynı makinede bir fare alıcısı varsayılan kipte
-sorunsuz devredildi. Ayrıntı, ölçümler, elenen açıklamalar ve bilinen risk
-(satırın bir gün **sessizce** etkisizleşme kipi dahil) →
+Yamasız libusb'de çıkış yolu domain tanımına tek satır —
+`<qemu:del capability='usb-host.hostdevice'/>` — ve **vfioctl ikisini de
+yazmaz**: satır elle yazılır, yama dağıtımın paketidir. Her USB devri bunu
+istemiyor: aynı makinede bir fare alıcısı varsayılan kipte sorunsuz devredildi.
+
+Kod 10 geri gelirse ilk soru **koşan libusb'nin yamalı olup olmadığıdır** —
+yama bir paket güncellemesiyle sessizce gidebilir, yetenek satırı da sessizce
+etkisizleşebilir; iki arıza kipinin semptomu aynı. Ölçüt, üç kollu ölçüm,
+mekanizma, elenen beş açıklama ve teşhis sırası →
 [docs/bluetooth-code10.md](docs/bluetooth-code10.md).
 
 ## Yol haritası

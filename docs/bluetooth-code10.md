@@ -1,19 +1,35 @@
 # USB Bluetooth radyosu misafirde Kod 10 veriyor
 
+> **DURUM (2026-08-31): kök sebep bulundu, ve artık *kapatılabilir*.** Arıza
+> libusb'nin `libusb_wrap_sys_device()` yolundadır →
+> [issue #1925](https://github.com/libusb/libusb/issues/1925); düzeltme
+> [PR #1926](https://github.com/libusb/libusb/pull/1926) olarak açıldı ve
+> **onaylandı** (2026-08-24, MEMBER), bu satır yazılırken **birleşmemişti**.
+> **Yamalı libusb ile varsayılan `hostdevice=` kipi çalışıyor** — üç kollu
+> ölçüm aşağıda. Yani aşağıdaki `<qemu:capabilities>` bloğu **yürürlükteki
+> çözüm değil, yamasız libusb'de kalan çıkış yoludur**. Blok yine de
+> **silinmez**: yamasız bir makinede — ya da yama bir paket güncellemesiyle
+> gidince — tek çare odur. İkisinin karşılaştırması → "İki yol".
+
 🇬🇧 **Summary.** A USB Bluetooth radio handed to a Windows guest enumerates
 under its correct name but fails to start (Code 10 / `CM_PROB_FAILED_START`,
-`0xC0000001`). Removing the `usb-host.hostdevice` QEMU capability from the
-domain makes it work: libvirt then addresses the device with
-`hostbus=`/`hostaddr=` instead of a device-node path that QEMU opens and feeds
-to `libusb_wrap_sys_device()`. **The workaround is empirical and reproducible;
-the root cause is not known**, though a source-level candidate is described
-below. Five explanations were measured and ruled out — they are listed so
-nobody spends a session re-deriving them.
+`0xC0000001`). **The root cause is a libusb defect** — issue #1925, fix
+approved as PR #1926: on the `libusb_wrap_sys_device()` path, which is where
+libvirt's default `hostdevice=` addressing ends up, libusb asks the device for
+its active configuration over the wire; this radio answers `0`, so the cached
+value sticks at `-1` and QEMU's kernel-driver detach and interface claim both
+fail silently. **With a patched libusb the default mode works** (measured,
+three arms, 2026-08-31). Without one, removing the `usb-host.hostdevice` QEMU
+capability from the domain is the workaround: libvirt then addresses the device
+with `hostbus=`/`hostaddr=`, which reads the configuration from sysfs and never
+asks the device. Five other explanations were measured and ruled out — they are
+listed so nobody spends a session re-deriving them.
 
 ---
 
-Bu dosya tek bir arızanın kaydıdır. vfioctl bu düzeltmeyi **uygulamaz** —
-domain tanımına elle yazılır; aracın konumu ve gerekçesi → [aşağıda](#vfioctl-bunu-neden-yazmıyor).
+Bu dosya tek bir arızanın kaydıdır. vfioctl **iki yolun da yazarı değildir** —
+yetenek satırı domain tanımına elle yazılır, libusb yaması dağıtımın işidir;
+aracın konumu ve gerekçesi → [aşağıda](#vfioctl-bunu-neden-yazmıyor).
 
 ## Semptom
 
@@ -38,7 +54,74 @@ sürücünün başlatma yordamı düşer.
 | Misafir | Windows 11 Pro 25H2 (derleme 26200) |
 | Makine | ASUS ROG Strix G513RM |
 
-## Çözüm
+Yukarısı **arızanın ilk ölçüldüğü** ortamdır (2026-08-05…08). Aynı makine
+2026-08-31'de yamayı ölçerken `linux-zen` 7.1.11, libvirt 12.6.0, QEMU 11.1.1
+koşuyordu — yani araya giren çekirdek ve QEMU yükseltmeleri arızayı
+**değiştirmedi**: yamasız kontrol kolu eski tabloyu birebir üretti.
+
+## İki yol — kök sebep ve çıkış yolu
+
+| | Yol A — yamalı libusb | Yol B — yetenek satırı |
+|---|---|---|
+| Neyi düzeltir | **kök sebep** (libusb #1925) | semptom: adresleme kipini değiştirir |
+| Nereye yazılır | sisteme (paket) | domain tanımına (XML) |
+| Kapsam | o makinedeki **her** libusb tüketicisi | yalnız o domain |
+| Adresleme kipi | varsayılan `hostdevice=` **çalışır** | `hostbus=`/`hostaddr=`'a düşer |
+| Bedeli | paket güncellemesiyle **sessizce gider** | libvirt'te *"experiments only"*, sessizce emekli olabilir |
+
+İkisi birbirinin alternatifi, ve **ikisi de aynı semptomla düşer** (misafirde
+Kod 10 geri gelir) → "Bilinen risk". Bu yüzden teşhis, hangisine dayanıyorsan
+onun **fiilen yürürlükte olduğunu** ölçmekle başlar.
+
+### Yol A — yamalı libusb (2026-08-31'de ölçüldü)
+
+Düzeltme yukarı akışta [PR #1926](https://github.com/libusb/libusb/pull/1926);
+bu makinede yayınlanmış **v1.0.30 etiketine rebase edilmiş** hâliyle kurulu
+(`libusb 1.0.30-1.1926`). Yamayı yapan şey `libusb_wrap_sys_device()` yolunda
+aktif konfigürasyonu **çekirdekten** okumaktır — telde `GET_CONFIGURATION`
+sormak yerine.
+
+**Koşan libusb yamalı mı — ölçüt, ve çalıştırıldığı hâliyle:**
+
+```sh
+grep -aqF 'active configuration %d for wrapped device from sysfs bConfigurationValue' \
+  "$(readlink -f /usr/lib/libusb-1.0.so.0)" && echo YAMALI || echo yamasiz
+```
+
+`-a` zorunlu: onsuz `grep` ikilide hiçbir şey bildirmez ve bu, temiz görünen
+bir *"yamasız"* cevabına dönüşür. **Kapsam:** bu dize sondası yalnızca loglama
+derlenmişse geçerlidir — Arch'ın derlemesinde geçerli, `--disable-log` kolunda
+yamalı ikilide de `yamasiz` okur. Log'dan bağımsız ikinci tanık
+[`docs/libusb-1926-harness/`](libusb-1926-harness/)'daki `wraptest`: yamalı
+`config = 1` + `bNumInterfaces = 2`, yamasız `config = 0` +
+`libusb_get_active_config_desc` **-5 (NOT_FOUND)**.
+
+**Üç kol, tek değişken libusb, aynı domain / aynı komut / aynı gün**
+(2026-08-31, `win11-test`, PCI hostdev'i olmayan misafir — kart hiç ellenmedi):
+
+| | `1-4:1.0` ve `:1.1` sürücüsü | Host'ta `hci0` | Misafir |
+|---|---|---|---|
+| yamalı (1. tur) | **`usbfs`** | yok | `Status OK`, `Problem 0` |
+| **yamasız (kontrol)** | **`btusb`** — hiç düşmüyor | var | **`Error`, `Problem 10`** |
+| yamalı (2. tur) | **`usbfs`** | yok | `Status OK`, `Problem 0` |
+
+Sıra bilerek üç kollu: 1. turda Windows sürücüyü o an kurdu (`Kod 28` → `OK`),
+yani tek başına *"sürücü yeni geldiği için düzeldi"* diye okunabilirdi. Kontrol
+kolu bunu eliyor — sürücü **kuruluyken** Kod 10 —, 2. tur da sürücü kuruluyken
+`OK` veriyor. Ayıran şey sürücü değil libusb. Misafirdeki yığın PnP `OK`'ine
+bırakılmadı: radyo + **Microsoft Bluetooth Enumerator** + **RFCOMM Protocol
+TDI** + **LE Enumerator**, dördü de `OK`.
+
+**Yeniden başlatma zorunlu.** Koşan QEMU `.so`'yu haritalıyor
+(`/proc/<pid>/maps`'te doğrulandı); paketi değiştirmek koşan süreci
+değiştirmez — her kol için misafir kapatılıp yeniden açıldı.
+
+**Ölçülmedi:** başka libusb sürümü (yama 1.0.30'a çivili), başka makine/mimari,
+**kartla birlikte** tam tur (ölçüm kartsız `win11-test`'te yapıldı), zaten
+çalışan cihazlarda (Razer alıcısı) yamanın regresyon getirip getirmediği, ve
+BT'nin misafirde **eşleşme/veri** düzeyinde kullanılması.
+
+### Yol B — yetenek satırı (yamasız libusb'de çıkış yolu)
 
 Domain tanımına, domain düzeyinde:
 
@@ -68,12 +151,18 @@ Domain tanımına, domain düzeyinde:
 
 Yetenek, libvirt'in QEMU'ya cihazı **hangi adresleme kipiyle** verdiğini
 belirliyor. QEMU her iki kipte de `usb_host_open()` içinde koşulsuz
-`usb_host_detach_kernel()` çağırıyor, ama sonuç aynı olmuyor:
+`usb_host_detach_kernel()` çağırıyor, ama sonuç aynı olmuyor —
+**aşağıdaki tablo yamasız libusb'ye aittir**; yamalıyken ilk satır da ikincisi
+gibi davranıyor → "İki yol", Yol A:
 
-| Adresleme kipi | `1-4:1.0` sürücüsü | Host'ta `hci0` | Misafir |
+| Adresleme kipi (yamasız libusb) | `1-4:1.0` sürücüsü | Host'ta `hci0` | Misafir |
 |---|---|---|---|
 | `hostdevice=/dev/bus/usb/BBB/DDD` (libvirt varsayılanı) | **`btusb`** — hiç düşmüyor | var | Kod 10 |
 | `hostbus=`/`hostaddr=` (yetenek kaldırılınca) | **`usbfs`** | yok | **çalışıyor** |
+
+İkisini ayıran şey aşağıda kaynağa kadar izleniyor: fd yolunda aktif
+konfigürasyon **telden** sorulur, `hostbus=` yolunda **sysfs'ten** okunur.
+Yama tam bu farkı kapatıyor — fd yolunu da sysfs'e bağlıyor.
 
 **Ölçülecek doğru şey arayüzün sürücüsüdür**, modülün yüklü olup olmaması
 değil:
@@ -286,7 +375,35 @@ sysfs'ten okuyup erken dönüyor, çekirdek de kararlı durumda `GET_CONFIGURATI
 göndermiyor. Doğru kullanımı yukarıdaki gibi, programın **üstüne** bağımsız
 ikinci tanık olarak.
 
-## Bilinen risk — ve arıza kipinin adı var
+## Bilinen risk — iki taşıyıcı, tek semptom
+
+**Risk kaybolmadı, yön değiştirdi.** İki yolun ikisi de sessizce yürürlükten
+kalkabilir ve **ikisinin semptomu aynıdır**: misafirde Kod 10 geri gelir, hata
+yok, uyarı yok.
+
+| Taşıyıcı | Nasıl gider | Belirtisi |
+|---|---|---|
+| Yol A — yama | `pacman -Syu` yamalı paketi yeni depo sürümüyle **ezer** | Kod 10 |
+| Yol B — yetenek satırı | libvirt yeteneği emekliye ayırır, `del` **no-op** olur | Kod 10 |
+
+**Teşhis sırası, ilk adım önce:**
+
+1. **Koşan libusb yamalı mı** → "İki yol", Yol A'daki `grep -aqF` sondası. Bu
+   makinede sarmalayıcısı `pars` çalışma alanındaki `libusb-1925.sh status`
+   (depoya girmiyor); bağlayıcı olan sarmalayıcı değil sondanın kendisi.
+2. Yamasızsa: yetenek satırı domain'de **var mı** (`virsh dumpxml`) ve **etkili
+   mi** (aşağısı).
+3. Arayüzün sürücüsü ne (`cat /sys/bus/usb/devices/1-4:1.0/driver` → `usbfs`
+   ise QEMU sahip).
+
+**Yamanın gitmesi sürüm sırasından okunabilir**, ve ölçüldü (`vercmp`, bu
+makine, 2026-08-31): `1.0.30-1.1926` vs `1.0.30-1` → **1** (depo bugünkü
+hâliyle yamayı ezmez), ama vs `1.0.30-2` → **-1** ve vs `1.0.31-1` → **-1**.
+Yani Arch bir rebuild ya da yeni sürüm yayınladığı anda yamalı libusb normal
+bir güncellemeyle gider. Bu, yama birleşip dağıtıma inene kadar geçerli —
+**birleşince yön tersine döner** ve güncelleme düzeltmeyi *getirir*.
+
+### Yetenek satırının kendi arıza kipi — adı var
 
 `<qemu:capabilities>` libvirt'te bir *test* olanağı olarak belgeli
 (`docs/drvqemu.rst`: *"meant for experiments only and should not be used in
@@ -303,9 +420,9 @@ production"*). Riskin somut şekli şu, ve gürültülü olan yarısı yanıltı
 Bu teorik değil: libvirt 2026-05-05'te asgari QEMU'yu 7.2'ye çekti, `hostdevice`
 ise QEMU 5.1.0'dan (2020-06) beri var — yani bayrak artık her desteklenen
 QEMU'da koşulsuz doğru ve ders kitabı emeklilik adayı. **Semptomu bilmek tek
-savunma:** misafirde Kod 10 geri geldiğinde ilk bakılacak yer bu satırın hâlâ
-etkili olup olmadığıdır (`virsh dumpxml` satırı gösterir ama etkili olduğunu
-göstermez).
+savunma:** Kod 10 geri geldiğinde ve libusb yamasızsa, bakılacak yer bu satırın
+hâlâ **etkili** olup olmadığıdır — `virsh dumpxml` satırın **varlığını**
+gösterir, etkili olduğunu göstermez.
 
 ### Daha dar kapsamlı alternatif — değerlendirildi, elendi
 
@@ -334,11 +451,32 @@ yaşıyor — canlı takmanın çalışmasının sebebi tam olarak bu.
 > tam bu iş için konmuş (`f38f09d`, 2021, issue #850), ve benzer bir gevşetme
 > **PR #851**'de zaten reddedilmiş. Ayrıca `usbfs_get_active_config()`'ın iki
 > çağıranı `sysfs_dir == NULL`'a bağlı, "wrap"a değil — kapsam wrap yolundan
-> geniş. **Yama gönderilmedi; itiraz ve bir üçüncü yol önerisi hazırlanıyor.**
+> geniş. **Bakımcının istediği yol gönderilmedi; itiraz edildi ve üçüncü bir
+> yol önerildi.**
 >
 > **Belge yarısı ayrı ve sağlam:** doxygen cümlesinin iki yarısı da yanlış —
 > transfer bir yana, `.timeout = 1000` yüzünden fonksiyon "non-blocking" de
 > değil.
+
+**Üçüncü yol kabul edildi: [PR #1926](https://github.com/libusb/libusb/pull/1926).**
+Cevabı çekirdekten alıyor — `libusb_wrap_sys_device()`'ın sardığı fd'den
+`/sys/dev/char/<major>:<minor>` üzerinden `bConfigurationValue` okunuyor —, yani
+`-1` kolunu gevşetmek yerine ona hiç düşmüyor; yapılandırmasız cihaz sözleşmesi
+korunuyor. **Durum: `APPROVED`** (2026-08-24, Youw/MEMBER; `CHANGES_REQUESTED`
+→ `APPROVED`, kod değişmeden), CI yeşil, **birleşmedi** — merge yetkisi
+bakımcıda ve bizde yapılacak iş yok. Yamanın kendisi + ölçüm takımı
+[`docs/libusb-1926-harness/`](libusb-1926-harness/) ve yanındaki koşu logları.
+
+**Yama v1.0.30'a rebase edildi ve bu makinede kuruldu** (2026-08-31): master
+yaması yayınlanmış v1.0.30 etiketine `git apply` ile **uymuyor** — içerik farkı
+tam olarak iki tanıtıcı (`usbi_device_ctx()`/`usbi_handle_ctx()` inline
+yardımcıları v1.0.30 kesildikten sonra doğdu; v1.0.30'da yalnız
+`DEVICE_CTX()`/`HANDLE_CTX()` makroları var), gerisi 145/13 birebir aynı.
+`patch`'in varsayılan fuzz'u yamayı sessizce yerleştiriyordu; **fuzz'a
+güvenilmedi**, yama rebase edildi ve iki alet de `--fuzz=0`'da kabul ediyor.
+Yamalı libusb'nin bu radyoyu düzelttiği **hem kütüphane düzeyinde** (`wraptest`:
+`config = 0`/`NOT_FOUND` → `config = 1`/`bNumInterfaces = 2`) **hem misafirde**
+ölçüldü → "İki yol", Yol A.
 
 Doğru uzun vadeli yol buydu, ama sırası vardı ve **adresi ilk sanılan yer
 değildi.**
@@ -387,8 +525,16 @@ Araç yetenek satırını domain tanımına yazmıyor, üç sebeple:
    sorunsuz devredildi. Aracın koşulsuz yazması "her ihtimale karşı" olurdu.
 2. **`guest usb`'nin sözü "iz bırakmam"dı.** Satır başlangıç anında etkili
    olduğu için oraya gömülemez; yazmak misafiri yeniden başlatmayı gerektirir.
-3. **Sebep bilinmiyor.** Açıklanmamış bir düzeltmeyi aracın varsayılanı yapmak,
-   onu bir daha kimsenin sorgulamayacağı bir yere koymak olur.
+3. **Kusur burada değil.** Kök sebep libusb'de ve yukarı akışta düzeltmesi
+   onaylı (PR #1926); arıza kapandığında yetenek satırı gereksizleşir — bir
+   VFIO aracının varsayılanına gömülmüş hâli ise kalırdı, üstelik sessizce
+   emekli olabilen bir libvirt *test* olanağı üzerinden.
+   *(Bu maddenin önceki hâli "sebep bilinmiyor" diyordu; sebep 2026-08-07'de
+   cihazda ölçüldü, karar değişmedi — gerekçesi değişti.)*
+
+**Yamayı da araç kurmuyor**, aynı ilkeyle: libusb dağıtımın paketidir, `/etc`
+değil. vfioctl'in yazdığı hiçbir şey libusb'ye dokunmaz.
 
 Kurulumunda gerekiyorsa satır elle bir kez yazılır. Yazılıp yazılmadığını
-`virsh dumpxml <domain>` söyler.
+`virsh dumpxml <domain>` söyler — ama önce **libusb'nin yamalı olup olmadığı**
+sorulur, çünkü yamalıysa satıra hiç gerek yok → "İki yol".
