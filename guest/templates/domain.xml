@@ -20,8 +20,10 @@
   offer secure-boot name the empty OVMF_VARS.4m.fd as their template and
   neither declares the feature, so asking for it sends libvirt looking for a
   firmware this machine does not have (measured 2026-09-01). build.py's
-  --secure-boot writes the keys into the store itself, between the define and
-  the first start. The consequence is that THIS LINE READS THE SAME EITHER WAY,
+  secure-boot flag writes the keys into the store itself, between the define
+  and the first start. (Spelled out in words: a double hyphen here is the
+  illegal token this file's own warning below is about, and it made every
+  build round die at the define from e5a65c0 until 2026-09-01.) The consequence is that THIS LINE READS THE SAME EITHER WAY,
   which is exactly why the enrollment is also recorded under <metadata> — see
   the secure-boot section in build.py.
 
@@ -72,6 +74,13 @@
   actually has /dev/kvmfr0, and its size is read from the host's own
   modprobe.d — a size that disagrees with static_size_mb is a client that
   attaches and shows nothing.
+
+  THE SAME COMMAND-LINE SLOT CARRIES THE HOST'S SMBIOS when the round is given
+  the host-smbios flag: the machine's own type 0 and type 1 tables, read from
+  /sys/class/dmi/id at build time, so that the guest reports this laptop and
+  Windows activates on its licence. That is a licence question and not a card
+  question either, and it is opt-in — build.py's host-smbios section says why
+  it goes on the command line rather than into a sysinfo element.
 
   The watchdog is out for the same reason: one fewer way for a 25-minute
   unattended run to end in a reset nobody watched.
@@ -247,4 +256,4 @@
 
     <memballoon model='none'/>
   </devices>
-@@IVSHMEM@@</domain>
+@@QEMU_CMDLINE@@</domain>

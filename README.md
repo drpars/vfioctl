@@ -248,6 +248,59 @@ SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable a�
 > `BitLocker`). `blkid -p` yetkisiz koşarsa açıkça reddeder (rc=2), yani
 > sessizce yanlış cevap vermez.
 
+**Host kimliği (SMBIOS): `--host-smbios` (öntanımlı kapalı).** Misafir
+öntanımlı olarak QEMU'nun kendi tablolarını görür — üretici `QEMU`, ürün
+`Standard PC (Q35 + ICH9, 2009)`, BIOS `unknown` — ve öyle kurulan bir Windows
+bu makinenin dijital lisansıyla **etkinleşmez**, anahtar satın alınmasını ister
+(ölçüldü: `LicenseStatus=5`). Bayrak, host'un type 0 (BIOS) ve type 1 (sistem:
+üretici, ürün, aile, **seri, UUID**) tablolarını `/sys/class/dmi/id`'den okuyup
+domain'in `<qemu:commandline>` bloğuna `-smbios` argümanı olarak yazar; misafir
+kendini bu dizüstü olarak görür ve Windows lisansı bulur. Seri ve UUID'yi yalnız
+root okuyabildiği için tur **başında** tek bir `sudo cat` sorar; okunamazsa tur
+reddedilir — onlarsız yazılan tablo doğru görünür ve hiçbir şeyi
+etkinleştirmez. Değerler yalnız libvirt'in tanımına gider; hiçbir günlüğe,
+ekran çıktısına (maskeli basılır) ya da bu depoya girmez.
+
+**Yapmadıkları, bilerek:** hypervisor CPUID biti, KVM imzası, Hyper-V
+`vendor_id` ve ACPI OEM kimlikleri olduğu gibi kalır — CPU'ya soran her şeye
+misafir hâlâ "sanal" der. Bu bayrak lisans sorusunu cevaplar, gizlenme sorusunu
+değil.
+
+Var olan bir domain için: `vfioctl guest --name <ad> smbios` (misafir kapalı
+olmalı; `--off` kaldırır, misafir QEMU'nun tablolarına döner). Durum `guest
+status`'ün **SMBIOS** satırında, **üç okuma alt alta** — tanım ne yazıyor ve
+host'la eşleşiyor mu, misafir ne görüyor, Windows kendini lisanslı sayıyor mu:
+
+```
+SMBIOS : ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM | BIOS G513RM.327 | seri …XXXX UUID …XXXX -- host'la eşleşiyor
+         misafir: ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM, BIOS G513RM.327 -- tanımla eşleşiyor
+         lisans : etkin (LicenseStatus=1: etkin; Windows(R), Professional edition)
+```
+
+> **⚠ Lisans host'un *doğru* tablolarına değil, etkinleşen misafirin
+> *sunduğu* dizelere bağlıdır — ve araç bu yüzden "sadık" değil "etkinleşen"
+> biçimi yazar.** Ölçüldü (2026-09-01, `win11-test`, aynı boot dizisi, tek
+> değişken iki dize): virgülü QEMU'nun kaçışıyla (`,,`) koruyan ve type 1'e
+> `version=1.0` ekleyen biçimde misafir host tablolarını **birebir gördü**,
+> `slmgr /ato` yine de `0x803F7001` (*ürün anahtarı bulunamadı*) dedi; 2024'ün
+> elle yazılmış satırının biçiminde (virgül **atılmış**, type 1 yalnız
+> manufacturer/product/serial/uuid/family) aynı misafir **anında etkinleşti**.
+> Dijital lisans Microsoft tarafında, 2024 misafirinin gösterdiği dizelerden
+> hesaplanan donanım hash'iyle duruyor. O yüzden araç virgülü kaçırmaz, **atar**;
+> alanları o sırayla yazar; ve dize turdan tura bayt bayt aynı kalır — kayan
+> dize, giden lisanstır. İki farktan hangisinin hash'i taşıdığı **ayrılmadı**:
+> etkinleşen biçimin kaydı sunucuya girdikten sonra yakın bir varyantın
+> etkinleşmesi toleransı ölçer, değişkeni değil. Misafir tabloları ancak
+> **yeniden başlatınca** görür — `smbios` tanıma yazar, koşan misafire değil.
+
+> **⚠ Neden libvirt'in `<sysinfo>`'su değil.** `<sysinfo>` bir `uuid` girdisi
+> taşıyorsa domain'in kendi `<uuid>`'siyle eşit olmak zorunda (*UUID mismatch
+> between <uuid> and <sysinfo>*, libvirt 12.7.0); domain UUID'sini host'unkine
+> çevirmek libvirt için yeni bir domain demek, ve TPM durumu eski UUID'yle
+> dizinli. `-smbios type=1,uuid=` komut satırında libvirt'in `-uuid`'sinden
+> **sonra** gelir ve QEMU'da sonraki kazanır (ölçüldü, QEMU 11.1.1) — domain
+> kendi UUID'sini tutar, misafir host'unkini görür.
+
 #### Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil
 Ayrımın sebebi mekanizma:
 
@@ -529,6 +582,7 @@ silinmez, listelenir.
 | `guest nvme` | NVMe denetleyicisi verir/alır | domain tanımı |
 | `guest usb` | koşan misafire aygıt ödünç verir | hayır (canlı) |
 | `guest secureboot` | varstore'a Secure Boot anahtarlarını kurar | NVRAM + domain kaydı |
+| `guest smbios` | host'un SMBIOS kimliğini domain'e yazar / `--off` kaldırır | domain tanımı |
 | `guest eject` | kurulum ortamını sürücüden çıkarır | domain tanımı |
 | `guest autologon` | konsol oturumunu açar | misafir kaydı |
 | `guest status` / `screenshot` | durum / ekran görüntüsü | hayır |

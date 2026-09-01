@@ -450,6 +450,56 @@ kendini onarıyor.
 birlikte verilirse **reddeder**: silme onayı, silmeyen bir turda sessizce kabul
 edilmez. `--setup` de reddedilir; bu tur misafiri başlatmıyor.
 
+### `--host-smbios` — lisans sorusu, gizlenme sorusu değil
+
+**Ne:** host'un SMBIOS type 0 ve type 1 tabloları (`/sys/class/dmi/id`)
+misafire `-smbios` argümanı olarak yazılır; öntanımlı kapalı, `guest smbios`
+aynı çifti var olan domain'e yazar/kaldırır. **Neden:** QEMU'nun kendi
+tablolarıyla kurulan Windows bu makinenin dijital lisansıyla etkinleşmiyor
+(kullanıcının 2024 zincirindeki ölçümü); 2024 hâli sabit dizelerle elle yazılmış
+`qemu:commandline`'daydı ve `build --force` onu düşürüyordu. Araç eliyle
+yazılınca şablondan gelir ve turla birlikte yaşar.
+
+**Neden `qemu:commandline`, libvirt'in `<sysinfo>`'su değil — ölçüldü
+(2026-09-01, libvirt 12.7.0, QEMU 11.1.1).** `<sysinfo>` bir `uuid` girdisi
+taşıyorsa domain `<uuid>`'siyle eşit olmak zorunda; domain UUID'sini host'unkine
+çevirmek libvirt için yeni bir domain, ve swtpm durumu eski UUID'yle dizinli.
+Komut satırında libvirt `-uuid`'yi **önce**, `qemu:commandline`'ı **sona** yazar;
+QEMU'da sonraki `-smbios type=1,uuid=` öncekini ezer (`info uuid` ile çıplak
+`-S` makinede ölçüldü). libvirt kendi UUID'sini tutar, misafir host'unkini
+görür. Looking Glass'ı taşıyan blok aynı bloktur — ikinci bir blok da geçiyor
+(ölçüldü), tek blok tercih; okunacak ve düzenlenecek tek yer.
+
+**Yalnız type 0 ve 1**, çünkü etkinleşen yapılandırma o ikisiydi; 2/3/11
+lisans denetiminin ne okuduğu hakkında tahmin olurdu.
+
+**Seri ve UUID root ister, ve yalnız tanıma gider.** 19 alan herkese açık, dört
+alan (`product_serial`, `product_uuid`, `board_serial`, `chassis_serial`) root —
+ölçüldü. Tur **başında** tek `sudo cat`; okunamazsa tur reddedilir, çünkü
+onlarsız yazılan tablo lisansı taşımaz ve bu, özelliğin kapatmak için var olduğu
+sessiz arızanın kendisidir. Depoya yalnız okuyan kod girer; ekrana maskeli
+basılır.
+
+**Lisans host'un doğru tablolarına değil, etkinleşen misafirin sunduğu
+dizelere bağlı — ölçüldü, ve biçimi o belirledi.** 2026-09-01, `win11-test`,
+aynı boot dizisi, tek değişken iki `-smbios` dizesi: "sadık" biçimde (virgül
+QEMU'nun `,,` kaçışıyla korunmuş, type 1'de `version=1.0`) misafir host
+tablolarını birebir gördü, `slmgr /ato` `0x803F7001` dedi; 2024 satırının
+biçiminde (virgül **atılmış**, type 1 yalnız manufacturer/product/serial/uuid/
+family, o sırayla) aynı misafir anında etkinleşti. Dijital lisans Microsoft
+tarafında 2024 misafirinin gösterdiği dizelerin hash'iyle duruyor; araç bu
+yüzden virgülü atar, alanları o sırayla yazar, `product_version`/`product_sku`
+yazmaz, ve dizeyi turdan tura bayt bayt sabit tutar — `smbios` tam da bu
+yüzden "değişiklik yok" diyebiliyor. **Ayrılmayan:** iki farktan hangisi hash'i
+taşıdı — etkinleşen biçimin kaydı sunucuya girdikten sonra yakın varyant
+toleransı ölçer, değişkeni değil. `status` üç okumayı ayrı basar (tanım,
+misafirin gördüğü, Windows'un lisans durumu) çünkü üçüncüsü ilk ikisinden
+türetilemez: B1 kolunda ilk ikisi eşleşti, üçüncüsü hayırdı.
+
+**Yapmadıkları:** hypervisor biti, KVM imzası, `vendor_id`, ACPI OEM kimliği.
+Bunlar ayrı bir soru (misafirin sanal olduğunu gizlemek) ve bu bayrak onu
+sormuyor.
+
 ---
 
 ## `setup` — sıra bir bağımlılıktır

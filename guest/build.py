@@ -8,6 +8,7 @@
     ./vfioctl guest passthrough      # give the domain the dGPU (or --off)
     ./vfioctl guest nvme             # give the domain a whole NVMe controller
     ./vfioctl guest secureboot       # enroll the keys into an existing domain
+    ./vfioctl guest smbios           # give an existing domain the host's SMBIOS identity
     ./vfioctl guest eject            # take the finished install media out
     ./vfioctl guest status           # where is it now
     ./vfioctl guest screenshot       # what is on its screen
@@ -142,10 +143,26 @@ measurements. Default off: enrolling needs virt-firmware, and a default that
 fails on a machine missing an optional package would be a worse trade than a
 flag that has to be typed.
 
+THE HOST'S SMBIOS IS OPT-IN TOO, AND IT IS A LICENCE QUESTION, NOT A HIDING
+ONE. A guest carries QEMU's own type 0/1 tables by default, and a Windows
+installed on those does not activate on this machine's digital licence -- it
+asks for a key to be bought. --host-smbios reads the host's BIOS and system
+tables from /sys/class/dmi/id and writes them into the domain as `-smbios`
+arguments, so the guest reports this laptop and Windows activates on the
+licence bound to it (the user measured that on the 2024 hand-made chain;
+remeasured 2026-09-01). `smbios` does the same to a domain that already
+exists, and `status` prints what the definition says next to what the guest
+sees and whether it is licensed. The hypervisor CPUID bit, the KVM signature
+and the ACPI OEM ids are left exactly as they are: this is not a stealth
+feature, and the section above host_smbios_public() says why the arguments go
+on the command line rather than into libvirt's <sysinfo>.
+
 NOTHING PERSONAL REACHES THE REPOSITORY. The account name, the password, the
 locale and the ISO path are asked at run time or passed as flags; the rendered
 autounattend.xml and the helper ISO are written to a 0700 directory under
-~/.images and stay machine-local. What is versioned is the template.
+~/.images and stay machine-local. The host's serial and UUID, when
+--host-smbios asks for them, are read through sudo at that moment and land
+only in libvirt's stored definition. What is versioned is the template.
 
 WHERE THE SCREENSHOTS COME IN. An unattended install that stops is indis-
 tinguishable from one that is merely slow, so `build` saves a screenshot every
@@ -1330,14 +1347,20 @@ KVMFR_NODE = Path("/dev/kvmfr0")
 KVMFR_MODPROBE = Path("/etc/modprobe.d/kvmfr.conf")
 
 QEMU_NS = " xmlns:qemu='http://libvirt.org/schemas/domain/qemu/1.0'"
+QEMU_XMLNS = "http://libvirt.org/schemas/domain/qemu/1.0"
 
-IVSHMEM_BLOCK = """  <qemu:commandline>
-    <qemu:arg value='-device'/>
-    <qemu:arg value="{{'driver':'ivshmem-plain','id':'shmem0','memdev':'looking-glass'}}"/>
-    <qemu:arg value='-object'/>
-    <qemu:arg value="{{'qom-type':'memory-backend-file','id':'looking-glass','mem-path':'{node}','size':{size},'share':true}}"/>
-  </qemu:commandline>
-"""
+# One argument per line, the value double-quoted and XML-escaped: the ivshmem
+# arguments are JSON with single quotes inside, and an SMBIOS string is
+# whatever the vendor put in the table.
+QEMU_ARG_XML = '    <qemu:arg value="{value}"/>\n'
+
+IVSHMEM_ARGS = (
+    "-device",
+    "{{'driver':'ivshmem-plain','id':'shmem0','memdev':'looking-glass'}}",
+    "-object",
+    "{{'qom-type':'memory-backend-file','id':'looking-glass',"
+    "'mem-path':'{node}','size':{size},'share':true}}",
+)
 
 
 def kvmfr_size_bytes() -> int | None:
@@ -1357,23 +1380,377 @@ def kvmfr_size_bytes() -> int | None:
     return int(m.group(1)) * 1024 * 1024 if m else None
 
 
-def ivshmem_parts() -> tuple[str, str]:
-    """(namespace attribute, qemu:commandline block) for the Looking Glass path.
+def ivshmem_args() -> list[str]:
+    """The Looking Glass half of the qemu command line, or nothing.
 
-    Both halves or neither: a qemu:commandline block without xmlns:qemu is
-    dropped by libvirt SILENTLY -- no error, and the arguments simply never
-    reach QEMU. Absent kvmfr on the host, the domain is written without either,
-    which is a guest that boots and installs fine and simply has no LG.
+    Absent kvmfr on the host, the domain is written without it, which is a
+    guest that boots and installs fine and simply has no LG.
     """
     if not KVMFR_NODE.exists():
         say(f"{KVMFR_NODE} yok -- domain ivshmem'siz yazılıyor (LG adımı çalışmaz)")
-        return "", ""
+        return []
     size = kvmfr_size_bytes()
     if size is None:
         say(f"{KVMFR_MODPROBE} okunamadı -- domain ivshmem'siz yazılıyor")
-        return "", ""
+        return []
     say(f"ivshmem: {KVMFR_NODE}, {size // (1024 * 1024)} MB (host'un static_size_mb'si)")
-    return QEMU_NS, IVSHMEM_BLOCK.format(node=KVMFR_NODE, size=size)
+    return [arg.format(node=KVMFR_NODE, size=size) for arg in IVSHMEM_ARGS]
+
+
+def qemu_arg_lines(args: list[str]) -> str:
+    return "".join(QEMU_ARG_XML.format(value=xml_escape(v)) for v in args)
+
+
+def qemu_cmdline_parts(args: list[str]) -> tuple[str, str]:
+    """(namespace attribute, qemu:commandline block) for the template.
+
+    ONE BLOCK FOR EVERYTHING THAT GOES ON THE COMMAND LINE -- Looking Glass and
+    the host's SMBIOS today. libvirt 12.7.0 does pass a second block through
+    (measured 2026-09-01 with domxml-to-native), so this is not a workaround;
+    it is so that the stored definition has one place to read and one to edit.
+
+    Both halves or neither: a qemu:commandline block without xmlns:qemu is
+    dropped by libvirt SILENTLY -- no error, and the arguments simply never
+    reach QEMU.
+    """
+    if not args:
+        return "", ""
+    return QEMU_NS, (f"  <qemu:commandline>\n{qemu_arg_lines(args)}"
+                     f"  </qemu:commandline>\n")
+
+
+def qemu_args_of(xml_text: str) -> list[str]:
+    """Every qemu:arg value a definition carries, in order; [] when none."""
+    try:
+        root = ElementTree.fromstring(xml_text)
+    except ElementTree.ParseError:
+        return []
+    return [e.get("value", "") for e in root.iter(f"{{{QEMU_XMLNS}}}arg")]
+
+
+# --------------------------------------------------------------------------- #
+# host SMBIOS: the guest carries this machine's identity, read at run time
+# --------------------------------------------------------------------------- #
+
+# WHY THE GUEST WANTS THE HOST'S TABLES, AND IT IS NOT ABOUT HIDING. A Windows
+# installed with this machine's type 0 (BIOS) and type 1 (system) tables in
+# front of it activates on the digital licence bound to this hardware; the
+# same install on QEMU's default tables asks for a key to be bought. The user
+# measured that on the 2024 hand-made chain, whose XML carried the two lines
+# by hand; this section is that pair generated from the host instead of copied
+# from a backup. Nothing here touches the hypervisor CPUID bit, the KVM
+# signature, the Hyper-V vendor id or the ACPI OEM ids -- to anything that
+# asks the CPU the guest still says it is a VM, on purpose.
+#
+# qemu:commandline AND NOT libvirt's <sysinfo>, MEASURED (2026-09-01, libvirt
+# 12.7.0, qemu 11.1.1). A <sysinfo> that carries a uuid entry is refused
+# unless it equals the domain's own <uuid> ("UUID mismatch between <uuid> and
+# <sysinfo>"), and giving a defined domain the host's uuid is a new domain to
+# libvirt, with the swtpm state still filed under the old one. On the command
+# line the story is different: libvirt emits its own `-uuid` first and the
+# qemu:commandline arguments last, and in QEMU a later `-smbios type=1,uuid=`
+# overrides the earlier `-uuid` (`info uuid` on a bare -S machine reports the
+# smbios value). So the domain keeps its uuid for libvirt and hands the host's
+# to the guest, and the block that already carries Looking Glass carries this.
+#
+# THE LICENCE IS BOUND TO THE STRINGS THE ACTIVATING GUEST PRESENTED, NOT TO
+# THE HOST'S TRUE TABLES -- MEASURED, AND IT DECIDES THE EXACT FORM BELOW.
+# 2026-09-01, win11-test, same boot sequence, one variable: with the "correct"
+# pair (vendor comma escaped as `,,`, a version=1.0 in type 1) the guest saw
+# the host's tables and `slmgr /ato` still said 0x803F7001, no product key
+# found; with the 2024 line's exact form it activated on the spot. The digital
+# licence lives on Microsoft's side under a hardware hash computed from what
+# the 2024 guest showed, and that guest had no comma (QEMU's separator, dropped
+# by hand) and no type 1 version. So this writes the form that activates and
+# not the form that is faithful: commas are REMOVED from every value, type 1
+# carries manufacturer, product, serial, uuid and family in that order and
+# nothing else, and the pair stays byte-for-byte stable across rounds -- a
+# string that drifts is a licence that is gone. Which of the two differences
+# carried the hash was not separated: once the activating form's record is on
+# the server, a near variant activating proves tolerance, not the variable.
+#
+# TYPES 0 AND 1 ONLY, for the same reason: that is the pair the activating
+# configuration had. Types 2, 3 and 11 would be a guess about what the check
+# reads, and a guess is what this project does not write.
+#
+# THE SERIAL AND THE UUID ARE THE LICENCE-BEARING FIELDS AND ONLY ROOT READS
+# THEM. /sys/class/dmi/id exposes 19 files to everyone and keeps four at 0400
+# (measured 2026-09-01): product_serial, product_uuid, board_serial,
+# chassis_serial. The two this needs are read through one `sudo cat` at the
+# moment of writing, land only in libvirt's stored definition, and never in a
+# log, a transcript or this repository. A round that cannot read them is
+# refused at the start rather than written without them: a table without the
+# serial looks right and activates nothing, which is precisely the silent
+# failure the flag exists to close.
+
+DMI_DIR = Path("/sys/class/dmi/id")
+
+# sysfs file -> (SMBIOS type, -smbios field), in the order the fields are
+# written. Everyone can read these. product_version and product_sku are left
+# out on purpose: the activating form did not carry them (see above).
+DMI_PUBLIC = {
+    "bios_vendor": (0, "vendor"),
+    "bios_version": (0, "version"),
+    "bios_date": (0, "date"),
+    "bios_release": (0, "release"),
+    "sys_vendor": (1, "manufacturer"),
+    "product_name": (1, "product"),
+    "product_family": (1, "family"),
+}
+# The two root-only files this needs, in the order `sudo cat` prints them.
+DMI_ROOT = ("product_serial", "product_uuid")
+# The field order of the activating line, per type. Fields not named here go
+# after these, in DMI_PUBLIC order.
+SMBIOS_ORDER = {
+    0: ("vendor", "version", "date", "release"),
+    1: ("manufacturer", "product", "serial", "uuid", "family"),
+}
+
+UUID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+# SoftwareLicensingProduct.LicenseStatus, as Windows numbers it.
+LICENSE_STATES = {
+    0: "lisanssız", 1: "etkin", 2: "OOB grace", 3: "OOT grace",
+    4: "non-genuine grace", 5: "notification", 6: "extended grace",
+}
+# The Windows OS entry among SoftwareLicensingProduct's rows, by ApplicationID
+# -- the constant slmgr.vbs itself filters on.
+WINDOWS_APP_ID = "55c92734-d682-4d71-983e-d6ec3f16059f"
+
+
+def host_smbios_public() -> dict[int, list[tuple[str, str]]]:
+    """type -> [(field, value)] from the host's DMI, world-readable files only.
+
+    Enough to say whether a definition names THIS machine, which is all
+    `status` asks; the writing paths add the two root-only fields on top.
+    Empty files are left out rather than written as empty strings.
+    """
+    fields: dict[int, list[tuple[str, str]]] = {0: [], 1: []}
+    for file, (typ, field) in DMI_PUBLIC.items():
+        try:
+            value = (DMI_DIR / file).read_text(encoding="utf-8").strip()
+        except OSError:
+            value = ""
+        if value:
+            fields[typ].append((field, value))
+    return fields
+
+
+def host_smbios_secrets() -> list[tuple[str, str]]:
+    """The host's (serial, uuid), read through sudo. Dies rather than guesses."""
+    paths = [str(DMI_DIR / f) for f in DMI_ROOT]
+    say(f"$ sudo cat {' '.join(paths)}   (seri + UUID: yalnız root okur, "
+        f"yalnız domain tanımına yazılır)")
+    r = run(["sudo", "cat", *paths], check=False)
+    if r.returncode != 0:
+        tail = (r.stderr or "").strip().splitlines()
+        die(f"host'un seri/UUID'si okunamadı (sudo cat rc={r.returncode}"
+            + (f": {tail[-1]}" if tail else "")
+            + "). Onlarsız yazılan tablo lisansı taşımaz; tur burada duruyor.")
+    lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    uuids = [ln for ln in lines if UUID_RE.fullmatch(ln)]
+    serials = [ln for ln in lines if ln not in uuids]
+    if len(uuids) != 1 or len(serials) != 1:
+        die(f"host'un seri/UUID'si beklenen biçimde değil: {len(lines)} satır "
+            f"okundu, 1 seri + 1 UUID bekleniyordu. Boş bir seri lisans taşımaz.")
+    return [("serial", serials[0]), ("uuid", uuids[0])]
+
+
+def host_smbios_for_writing() -> list[str]:
+    """The -smbios pair to write, serial and uuid included -- or a refusal.
+
+    The one entry for both writing paths (`build --host-smbios` and `smbios`),
+    so that neither can drift into writing the table without the two fields
+    the licence is bound to.
+    """
+    fields = host_smbios_public()
+    if not fields[0] or not fields[1]:
+        die(f"{DMI_DIR} okunamadı ya da boş -- host SMBIOS tablosu taşımıyor mu?")
+    fields[1].extend(host_smbios_secrets())
+    return smbios_args(fields)
+
+
+def smbios_args(fields: dict[int, list[tuple[str, str]]]) -> list[str]:
+    """['-smbios', 'type=0,…', '-smbios', 'type=1,…'] in the activating form.
+
+    Commas are removed, not escaped, and the fields go in SMBIOS_ORDER: both
+    are what the licence's hash was computed from (the section above). A
+    comma-free, fixed-order string is also the one that compares equal to
+    itself across rounds, which is what lets `smbios` say "nothing changed".
+    """
+    args: list[str] = []
+    for typ in (0, 1):
+        pairs = dict(fields.get(typ) or [])
+        if not pairs:
+            continue
+        order = [k for k in SMBIOS_ORDER.get(typ, ()) if k in pairs]
+        order += [k for k in pairs if k not in order]
+        body = ",".join(f"{k}={pairs[k].replace(',', '')}" for k in order)
+        args += ["-smbios", f"type={typ},{body}"]
+    return args
+
+
+def smbios_values_of(xml_text: str) -> list[str]:
+    """The 'type=…' halves of every -smbios pair a definition carries."""
+    args = qemu_args_of(xml_text)
+    return [args[i + 1] for i in range(len(args) - 1) if args[i] == "-smbios"]
+
+
+def smbios_fields(value: str) -> dict[str, str]:
+    """'type=1,a=b,d=e' -> {'type': '1', 'a': 'b', 'd': 'e'}.
+
+    A doubled comma (QemuOpts' escape, which a hand-written line may carry) is
+    read back as a literal comma so that the summary prints what QEMU shows.
+    """
+    out: dict[str, str] = {}
+    for part in value.replace(",,", "\x00").split(","):
+        key, _, val = part.partition("=")
+        out[key] = val.replace("\x00", ",")
+    return out
+
+
+def smbios_tables(values: list[str]) -> dict[str, dict[str, str]]:
+    """{'0': {...}, '1': {...}} keyed by SMBIOS type; a later pair wins."""
+    return {f.get("type", "?"): f for f in map(smbios_fields, values)}
+
+
+def _masked(value: str, keep: int = 4) -> str:
+    """Enough of a serial or uuid to recognise it, not enough to copy it."""
+    return f"…{value[-keep:]}" if len(value) > keep else "…"
+
+
+def smbios_summary(values: list[str]) -> str:
+    tables = smbios_tables(values)
+    system, bios = tables.get("1", {}), tables.get("0", {})
+    parts = [f"{system.get('manufacturer', '?')} {system.get('product', '?')}",
+             f"BIOS {bios.get('version', '?')}"]
+    if system.get("serial") and system.get("uuid"):
+        parts.append(f"seri {_masked(system['serial'])} "
+                     f"UUID {_masked(system['uuid'])}")
+    else:
+        parts.append("seri/UUID YOK")
+    return " | ".join(parts)
+
+
+def smbios_names_host(values: list[str]) -> bool | None:
+    """Does the definition's type 1 name THIS machine? None: nothing to compare.
+
+    Compared in the written form (commas removed), so that a definition this
+    tool wrote reads as matching the host it was written from.
+    """
+    system = smbios_tables(values).get("1")
+    host = {k: v.replace(",", "") for k, v in host_smbios_public()[1]}
+    if not system or not host:
+        return None
+    return (system.get("manufacturer") == host.get("manufacturer")
+            and system.get("product") == host.get("product"))
+
+
+def guest_identity(name: str) -> dict | None:
+    """What the guest sees in its own tables, plus Windows' licence state.
+
+    One PowerShell round trip for all of it; single quotes only, because the
+    expression travels as a guest-exec argument. The licence row is the one
+    slmgr filters on -- Windows' own ApplicationID with a partial key present.
+    """
+    rows = ps_json(name, (
+        "$cs = Get-CimInstance Win32_ComputerSystem; "
+        "$b = Get-CimInstance Win32_BIOS; "
+        "$p = Get-CimInstance Win32_ComputerSystemProduct; "
+        "$l = Get-CimInstance SoftwareLicensingProduct | Where-Object { "
+        f"$_.ApplicationID -eq '{WINDOWS_APP_ID}' -and $_.PartialProductKey "
+        "} | Select-Object -First 1; "
+        "[pscustomobject]@{ Manufacturer = $cs.Manufacturer; Model = $cs.Model; "
+        "BiosVendor = $b.Manufacturer; BiosVersion = $b.SMBIOSBIOSVersion; "
+        "Serial = $b.SerialNumber; Uuid = $p.UUID; "
+        "License = $l.LicenseStatus; LicenseName = $l.Name } | "
+        "ConvertTo-Json -Compress"))
+    return rows[0] if rows and isinstance(rows[0], dict) else None
+
+
+def report_smbios(name: str, alive: bool) -> None:
+    """The definition's tables next to the host's, and the guest's next to both.
+
+    THREE READINGS, EACH FROM A DIFFERENT PLACE. What the stored XML says is
+    what QEMU will be handed; whether it names this host is what the licence
+    depends on; and what the guest reports -- plus whether Windows calls
+    itself licensed -- is the only reading that says the feature did its job.
+    A definition that is right and a guest that is unlicensed is a real state
+    (not rebooted since, no network, a table the check does not accept), and
+    it is only visible with all three side by side.
+    """
+    values = smbios_values_of(virsh("dumpxml", name).stdout)
+    if not values:
+        print("SMBIOS : QEMU'nun kendi tabloları -- host kimliği yazılı değil; "
+              f"yazmak: {self_cmd('guest', '--name', name, 'smbios')}")
+    else:
+        match = smbios_names_host(values)
+        verdict = ("host'la eşleşiyor" if match
+                   else "host'la EŞLEŞMİYOR -- bu makine değil?" if match is False
+                   else "host'un DMI'ı okunamadı")
+        print(f"SMBIOS : {smbios_summary(values)} -- {verdict}")
+        system = smbios_tables(values).get("1", {})
+        if not (system.get("serial") and system.get("uuid")):
+            print("         seri/UUID yok: lisans bu tabloya bağlanmaz. Yeniden: "
+                  f"{self_cmd('guest', '--name', name, 'smbios')}")
+    if not alive:
+        return
+    seen = guest_identity(name)
+    if not seen:
+        print("         misafir: sorulamadı (ajan var, sorgu cevap vermedi)")
+        return
+    system = smbios_tables(values).get("1", {}) if values else {}
+    agrees = (bool(system)
+              and seen.get("Manufacturer") == system.get("manufacturer")
+              and seen.get("Model") == system.get("product"))
+    print(f"         misafir: {seen.get('Manufacturer') or '?'} "
+          f"{seen.get('Model') or '?'}, BIOS {seen.get('BiosVersion') or '?'}"
+          + (" -- tanımla eşleşiyor" if agrees
+             else " -- tanımla EŞLEŞMİYOR (tanımdan beri yeniden başlatılmadı?)"
+             if values else ""))
+    status = seen.get("License")
+    try:
+        code = int(status)
+    except (TypeError, ValueError):
+        print("         lisans : sorulamadı")
+        return
+    print(f"         lisans : {'etkin' if code == 1 else 'ETKİN DEĞİL'} "
+          f"(LicenseStatus={code}: {LICENSE_STATES.get(code, '?')}; "
+          f"{seen.get('LicenseName') or '?'})")
+
+
+SMBIOS_PAIR = re.compile(
+    r"[ \t]*<qemu:arg value=(['\"])-smbios\1\s*/>\n"
+    r"[ \t]*<qemu:arg value=(?:\"[^\"]*\"|'[^']*')\s*/>\n")
+CMDLINE_END = re.compile(r"[ \t]*</qemu:commandline>")
+DOMAIN_OPEN = re.compile(r"<domain\b[^>]*>")
+
+
+def with_smbios(xml: str, args: list[str]) -> str:
+    """The definition with its -smbios pairs replaced by `args`, or removed.
+
+    A TEXT EDIT, NOT AN XML ROUND TRIP, for the reason `passthrough` gives: the
+    stored XML carries blocks this script did not write, and re-serialising
+    all of them to change two lines is how one comes back different. What
+    changed is read back from libvirt afterwards. Every -smbios pair in the
+    block is this command's to replace -- the table is one answer, and two
+    writers of it would be two.
+    """
+    xml = SMBIOS_PAIR.sub("", xml)
+    if not args:
+        return xml
+    lines = qemu_arg_lines(args)
+    end = CMDLINE_END.search(xml)
+    if end:
+        return xml[:end.start()] + lines + xml[end.start():]
+    # No block yet: the namespace must come with it -- both halves or neither.
+    head = DOMAIN_OPEN.search(xml)
+    if head is None:
+        die("tanımda <domain …> başlığı bulunamadı")
+    if "xmlns:qemu=" not in head.group(0):
+        xml = xml[:head.end() - 1] + QEMU_NS + xml[head.end() - 1:]
+    block = f"  <qemu:commandline>\n{lines}  </qemu:commandline>\n"
+    return xml.replace("</domain>", block + "</domain>", 1)
 
 
 # --------------------------------------------------------------------------- #
@@ -3867,7 +4244,7 @@ def system_nvme_target(a, address: str, *, wipes: bool):
     # this tool claims, and can it hand its card over", and mode 1's answer
     # does not depend on that: it builds an image and a CARDLESS domain, and
     # outside the class it runs and simply has no Looking Glass -- measured in
-    # ivshmem_parts(), which says so rather than failing over. Gating it would
+    # ivshmem_args(), which says so rather than failing over. Gating it would
     # refuse a round that works, on a machine where MUX-in-the-other-mode is
     # reason enough to close the gate and no reason at all not to build a guest.
     #
@@ -4036,6 +4413,13 @@ def cmd_build(a):
             f"Kurulumu: sudo pacman -S {SB_PACKAGE} "
             f"(depo: extra -- AUR değil). Bayraksız tur Secure Boot'suz, yani "
             f"bugünkü davranışla aynı şekilde koşar.")
+
+    # AND THE THIRD, BECAUSE IT COSTS A PASSWORD PROMPT. --host-smbios needs
+    # the host's serial and uuid, which only root reads; finding out after the
+    # unattended install that they cannot be read would be a round that ran
+    # for eight minutes and then wrote a table that activates nothing. Read
+    # here, written at the define below.
+    host_smbios = host_smbios_for_writing() if a.host_smbios else []
 
     # WHICH KIND OF SYSTEM DISK, AND WHY THE TWO CANNOT BE COMBINED. A domain
     # has one system disk; offering both flags at once would leave `clean` with
@@ -4214,10 +4598,10 @@ def cmd_build(a):
         system_block = SYSTEM_DISK_XML.format(disk=xml_escape(str(disk)))
 
     # 4. define
-    qemu_ns, ivshmem = ivshmem_parts()
+    qemu_ns, cmdline = qemu_cmdline_parts(ivshmem_args() + host_smbios)
     dom_xml = render(TEMPLATES / "domain.xml", {
         "QEMU_NS": qemu_ns,
-        "IVSHMEM": ivshmem,
+        "QEMU_CMDLINE": cmdline,
         "NAME": a.name,
         "MEMORY_KIB": a.memory * 1024,
         "VCPU": a.vcpu,
@@ -4227,6 +4611,16 @@ def cmd_build(a):
     })
     redefine(dom_xml)
     say(f"domain tanımlandı: {a.name}")
+    if host_smbios:
+        # Read back rather than trusted: the pair is two attribute strings in
+        # a namespaced block, and a block libvirt dropped would surface as a
+        # guest asking for a licence key twenty minutes from now.
+        got = smbios_values_of(virsh("dumpxml", a.name).stdout)
+        if got != host_smbios[1::2]:
+            die("host SMBIOS tanıma geçmedi -- geri okunan tanım beklenen "
+                f"-smbios çiftini taşımıyor. Tanım: virsh -c {URI} dumpxml {a.name}")
+        say(f"  host SMBIOS: {smbios_summary(got)} -- misafir bu makine olarak "
+            f"açılır, lisans durumu: {self_cmd('guest', '--name', a.name, 'status')}")
 
     if system_nvme:
         # AFTER the define and never before: `define` replaces the stored XML
@@ -4378,11 +4772,17 @@ def cmd_status(a):
     0. Two readings are printed side by side for that reason -- what is in the
     store, and what this tool recorded putting there. Either alone is a state;
     the disagreement is the fault.
+
+    THE SMBIOS LINE IS HERE FOR THE SAME SHAPE OF REASON, WITH A THIRD READING.
+    The definition says which tables QEMU is handed and whether they name this
+    host; only the guest can say whether it sees them and whether Windows
+    calls itself licensed -- which is the one sentence the feature is for.
     """
     print(f"domain : {a.name} -> {domain_state(a.name)}")
     if domain_exists(a.name):
-        report_secure_boot(a.name)
         alive = agent_ping(a.name)
+        report_secure_boot(a.name)
+        report_smbios(a.name, alive)
         print(f"ajan   : {'yanıt veriyor' if alive else 'yok'}")
         r = virsh("domifaddr", a.name, "--source", "agent", check=False)
         if r.returncode == 0 and r.stdout.strip():
@@ -4465,6 +4865,69 @@ def cmd_secureboot(a):
                  f"Onaylamak için EVET yazın > ").strip() != "EVET":
             die("onaylanmadı -- hiçbir şey yapılmadı.")
     enroll_secure_boot(a.name)
+    return 0
+
+
+def cmd_smbios(a):
+    """Give an existing domain the host's SMBIOS identity, or take it away.
+
+    WHY THIS EXISTS AND `build --host-smbios` IS NOT ENOUGH. The guest that
+    needs the licence most is the one that already exists with a Windows on
+    it, and rebuilding is not a way to activate it. The same pair is written
+    either way; what differs is that this one edits a stored definition, so it
+    reads the definition back and refuses on any difference.
+
+    IT DOES NOT ASK guard(), for the reason `secureboot` gives: the hand-made
+    guest on this very machine is unmarked and is the one this is for, and the
+    precedent for writing into a domain we did not build is already here. It
+    deletes nothing and starts nothing.
+    """
+    if not domain_exists(a.name):
+        die(f"'{a.name}' tanımlı değil")
+    state = domain_state(a.name)
+    if state != "shut off":
+        # libvirt would accept the define under a running guest and apply it
+        # at the next boot -- which is exactly when `status` would start
+        # disagreeing with itself. Refused rather than deferred.
+        die(f"'{a.name}' şu an '{state}' -- SMBIOS tabloları misafire açılışta "
+            f"verilir. Önce kapatın: virsh -c {URI} shutdown {a.name}")
+
+    xml = virsh("dumpxml", a.name).stdout
+    before = smbios_values_of(xml)
+    marked_before = marker_of(a.name) is not None
+    if a.off:
+        if not before:
+            say(f"'{a.name}' zaten QEMU'nun kendi tablolarıyla -- değişiklik yok")
+            return 0
+        args: list[str] = []
+        say("UYARI: misafir bu makinenin kimliğini kaybediyor; kurulu Windows'un "
+            "lisans durumu değişebilir (bu yön ölçülmedi).")
+    else:
+        args = host_smbios_for_writing()
+        if before == args[1::2]:
+            say(f"'{a.name}' host kimliğini zaten taşıyor -- değişiklik yok")
+            return 0
+        if before:
+            say(f"eski -smbios çifti değiştiriliyor: {smbios_summary(before)}")
+
+    redefine(with_smbios(xml, args))
+
+    after = virsh("dumpxml", a.name).stdout
+    got, want = smbios_values_of(after), args[1::2]
+    if got != want:
+        die(f"tanım geri okundu ve beklenen -smbios çiftini taşımıyor (beklenen "
+            f"{len(want)}, okunan {len(got)}). Tanım: virsh -c {URI} dumpxml {a.name}")
+    if marked_before and marker_of(a.name) is None:
+        die("işaret kayboldu -- tanım yeniden yazılırken <metadata> düştü")
+    say(f"'{a.name}' tanımı yazıldı ve geri okundu")
+    say(f"  işaret : {'duruyor' if marker_of(a.name) else 'yok (elle kurulmuş domain)'}")
+    say(f"  ivshmem: {'duruyor' if 'mem-path' in after else 'yok'}")
+    if args:
+        say(f"  SMBIOS : {smbios_summary(got)}")
+        say("  misafir bir sonraki açılışta bu tabloları görür; lisans durumu: "
+            + self_cmd("guest", "--name", a.name, "status"))
+    else:
+        say("  SMBIOS : QEMU'nun kendi tabloları")
     return 0
 
 
@@ -4814,6 +5277,16 @@ def main(argv: list[str] | None = None) -> int:
                    help="tanımdan sonra varstore'a Microsoft anahtarlarını kur "
                         f"({SB_TOOL} gerekir; misafir zorlayıcı Secure Boot "
                         f"ile açılır)")
+    # Opt-in for the same shape of reason: the round asks root for the serial
+    # and the uuid, and a default that prompts for a password on every build
+    # -- or, worse, leaves the two fields out quietly when it cannot -- is the
+    # wrong default. Absent, the guest carries QEMU's tables as it always has.
+    b.add_argument("--host-smbios", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="host'un SMBIOS type 0/1 tablolarını (BIOS; üretici, "
+                        "ürün, seri, UUID) misafire yaz -- Windows bu makinenin "
+                        "lisansıyla etkinleşir. Seri/UUID sudo ile okunur ve "
+                        "yalnız domain tanımına gider")
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("status", help="domain ve ajan durumu")
@@ -4825,6 +5298,14 @@ def main(argv: list[str] | None = None) -> int:
     sb.add_argument("--yes", action="store_true",
                     help="BitLocker uyarısının onayını sorma")
     sb.set_defaults(func=cmd_secureboot)
+
+    sm = sub.add_parser("smbios",
+                        help="var olan bir domain'e host'un SMBIOS kimliğini "
+                             "yaz (misafir kapalı olmalı; --off kaldırır)")
+    sm.add_argument("--off", action="store_true",
+                    help="-smbios çiftini kaldır; misafir QEMU'nun tablolarına "
+                         "döner")
+    sm.set_defaults(func=cmd_smbios)
 
     sc = sub.add_parser("screenshot", help="ekran görüntüsü al")
     sc.add_argument("--out", default="")

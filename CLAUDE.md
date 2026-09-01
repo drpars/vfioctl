@@ -42,7 +42,7 @@ yazılmayan muafiyet, kuralı ilk aykırı komutta yalana çevirir:
   kapatmıyor.
 - **Host'un hiçbir şeyini hareket ettirmeyen yollar** — `build --disk` bir imaj
   ve **kartsız** bir domain üretir. Sınıf dışı makinede koşar ve yalnızca
-  Looking Glass'sız kalır; `ivshmem_parts()` bunu düşmek yerine **söyler**.
+  Looking Glass'sız kalır; `ivshmem_args()` bunu düşmek yerine **söyler**.
   **`guest secureboot` de burada** (2026-09-01): yazdığı tek şey o domain'in
   kendi NVRAM dosyası artı bir metadata kaydı, kartın hiçbir yoluna dokunmuyor,
   ve makinenin sınıfı Secure Boot hakkında bir şey söylemiyor. Kendi frenleri
@@ -51,7 +51,15 @@ yazılmayan muafiyet, kuralı ilk aykırı komutta yalana çevirir:
   `EVET` ile onaylatır (`--yes` geçer, tty yoksa reddeder). `<built-by>` işaretini
   **sormaz** — sorsaydı bu makinedeki elle kurulmuş misafir hiç anahtar
   alamazdı, ve tanımadığımız domain'e yazma emsali zaten var
-  (`nvme --attach` kimlik kaydı).
+  (`nvme --attach` kimlik kaydı). **`guest smbios` de burada** (2026-09-01):
+  yazdığı tek şey domain tanımındaki iki `-smbios` argümanı — host'un kendi
+  type 0/1 tabloları, lisans için —, kartın hiçbir yoluna dokunmuyor, hiçbir
+  dosya silmiyor, misafir başlatmıyor. Kendi frenleri: misafir **koşuyorsa
+  reddeder** (tablo açılışta verilir), yazdığını **geri okur** ve fark varsa
+  düşer, işaretin düştüğünü görürse düşer. Seri/UUID'yi tur başında tek `sudo
+  cat` ile okur; okuyamazsa **yazmadan** reddeder — serisiz tablo doğru görünür
+  ve hiçbir şeyi etkinleştirmez. `<built-by>` işaretini sormaz, `secureboot`
+  ile aynı gerekçeyle.
 - **Sorusunun daha dar ve daha sert sahibi olan yollar** — üçü de
   `core.inventory`'ye: `guest nvme --attach` bayraksız K14 reddine, `guest usb`
   `usb_verdict()`'in `REFUSE`'una, `build --adopt` de aynı K14 reddine cevap
