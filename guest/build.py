@@ -1981,7 +1981,65 @@ PNP_PROBLEM = {
     22: "devre dışı bırakılmış (Kod 22)",
     28: "sürücü kurulu değil (Kod 28)",
     43: "aygıt sorun bildirdi (Kod 43)",
+    45: "şu an bağlı değil, eski kayıt (Kod 45)",
 }
+
+# CM_PROB_PHANTOM. A row carrying it describes a device the guest REMEMBERS,
+# not one it has -- the entry outlives the session that created it, so an
+# earlier round's leftover is indistinguishable from this round's device as
+# long as only the vendor:product is matched. Measured 2026-08-31: an attach
+# that had not arrived yet still returned Code 45 rows, and the probe read
+# them as this round's answer.
+PNP_PHANTOM = 45
+
+# How long the guest gets to stop changing its mind, and how often it is asked.
+# Named rather than inlined because the message printed when the deadline wins
+# quotes the number, and a message that quotes a literal goes stale the day the
+# default moves.
+USB_SETTLE_TIMEOUT = 60
+USB_SETTLE_INTERVAL = 2
+
+
+def settled_pnp(name: str, vendor: str, product: str,
+                timeout: float = USB_SETTLE_TIMEOUT,
+                interval: float = USB_SETTLE_INTERVAL
+                ) -> tuple[list[dict], list[dict], bool]:
+    """Poll the guest until its answer stops changing.
+
+    Returns (live rows, phantom rows, settled). `settled` is False when the
+    deadline arrived first -- the rows are still real, they are just a
+    transition, and the caller has to say so rather than print them as a
+    result. Split out of _usb_move so the rule can be exercised against a
+    recorded sequence without a guest.
+    """
+    deadline = time.time() + timeout
+    rows: list[dict] = []
+    phantom: list[dict] = []
+    previous = None
+    while True:
+        found = guest_pnp(name, vendor, product)
+        rows = [r for r in found if r.get("Problem") != PNP_PHANTOM]
+        phantom = [r for r in found if r.get("Problem") == PNP_PHANTOM]
+        signature = _pnp_signature(rows)
+        if rows and signature == previous:
+            return rows, phantom, True
+        previous = signature
+        if time.time() >= deadline:
+            return rows, phantom, False
+        time.sleep(interval)
+
+
+def _pnp_signature(rows: list[dict]) -> tuple:
+    """What has to stop changing before a verdict is worth printing.
+
+    Problem is stringified rather than compared as a number: it comes back as
+    None for rows that carry no code, and a tuple sort that reaches None next
+    to an int raises instead of ordering.
+    """
+    return tuple(sorted(
+        (row.get("InstanceId") or "", row.get("Status") or "",
+         str(row.get("Problem")))
+        for row in rows))
 
 
 def usb_node_owner(device) -> str | None:
@@ -2016,6 +2074,15 @@ def _usb_move(name: str, vendor: str, product: str,
     as a diagnosis rather than tested as a verdict, and the criteria are the
     two that answer the question: libvirt's own record (the live XML and the
     node it chowns) and the guest's own opinion of the device.
+
+    AND THE GUEST'S OPINION IS ONLY WORTH READING ONCE IT HAS STOPPED
+    CHANGING. The device is reported when the same rows come back twice
+    running, not when it first appears -- the first sighting is a transition,
+    and reading it as a result printed a working device that was seconds away
+    from Code 10. A state that never settles inside the deadline is labelled
+    as such instead of being printed as a verdict, and rows carrying
+    CM_PROB_PHANTOM are kept out of both the verdict and the settle test:
+    they are earlier rounds' leftovers and they hold still forever.
     """
     device = matching[0] if matching else None
     usb_name = device.name if device else None
@@ -2055,15 +2122,21 @@ def _usb_move(name: str, vendor: str, product: str,
         say(f"  host tarafı sürücüler: {', '.join(after) or '(yok -- geri gelmedi)'}")
         return 0
 
-    # The guest needs seconds to enumerate and try to start the device, so the
-    # wait is for it to say something rather than for a fixed interval.
-    deadline = time.time() + 60
-    rows: list[dict] = []
-    while time.time() < deadline:
-        rows = guest_pnp(name, vendor, product)
-        if rows:
-            break
-        time.sleep(2)
+    # WAITING FOR THE DEVICE TO APPEAR IS NOT WAITING FOR IT TO WORK, AND THE
+    # DIFFERENCE PRINTED A FALSE OK. Measured 2026-08-31 on an NVMe enclosure:
+    # about a second after the attach the guest already listed the device as
+    # "OK -- çalışıyor", and seconds later that same device was Status=Error
+    # with Code 10 and no disk in the guest. Windows goes on working through
+    # StartDevice after the device enumerates, so the FIRST SIGHTING IS A
+    # SNAPSHOT OF A TRANSITION, not a verdict -- and the round that read it
+    # that way wrote the opposite of what had happened into the notes.
+    #
+    # The wait is therefore for the answer to STOP CHANGING: the same rows
+    # twice running. That puts one poll interval plus one agent round trip
+    # between first sighting and verdict, which covers the flip that was
+    # measured; it does NOT prove no later flip, so a state that never settles
+    # is said out loud rather than reported as a result.
+    rows, phantom, settled = settled_pnp(name, vendor, product)
 
     after = host_drivers_of(usb_name)
     say(f"  host tarafı sürücüler: {', '.join(after) or '(yok -- misafirde)'}"
@@ -2072,6 +2145,9 @@ def _usb_move(name: str, vendor: str, product: str,
     if not rows:
         say("  misafirde: aygıt görünmedi ya da ajan cevap vermedi "
             "-- kanıt alınamadı, iddia edilmiyor")
+        if phantom:
+            say(f"  ({len(phantom)} eski kayıt aynı kimlikte duruyor, hiçbiri "
+                "şu an bağlı değil -- önceki turlardan kalma)")
         return 0
 
     started = False
@@ -2081,6 +2157,19 @@ def _usb_move(name: str, vendor: str, product: str,
         say(f"  misafirde: {row.get('FriendlyName') or '(adsız)'} "
             f"[{row.get('Class') or '?'}] {row.get('Status')} — "
             f"{PNP_PROBLEM.get(problem, f'sorun kodu {problem}')}")
+    if phantom:
+        say(f"  (artı {len(phantom)} eski kayıt, şu an bağlı değil -- önceki "
+            "turlardan kalma, bu turun kanıtı değil)")
+
+    if not settled:
+        # SAYING NOTHING WOULD BE THE OLD BUG WITH A LONGER TIMEOUT. The line
+        # above is real, it is just not final, and the difference has to reach
+        # whoever reads it.
+        say(f"  UYARI: {USB_SETTLE_TIMEOUT:g} sn içinde durum oturmadı -- "
+            "yukarıdaki satır bir GEÇİŞ ANIDIR, hüküm değil. Windows aygıtı "
+            "başlatmayı sürdürüyor olabilir; birkaç saniye sonra "
+            f"{self_cmd('guest', '--name', name, 'usb')} ile tekrar bakın.")
+        return 0
 
     if not started and after:
         # Both sides holding the same device is the failure this command can
