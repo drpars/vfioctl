@@ -32,7 +32,18 @@ REFUSALS ARE ABOUT DATA, ABOUT THE SCREEN, AND ABOUT BEING ABLE TO UNDO THIS.
 A disk the host has mounted, has in fstab, or swaps onto is refused outright --
 that is K14's hard protection, written before anything can hand a disk over,
 so the day it exists it is already guarded. The card carrying the host's screen
-is refused for the same reason. A lost keyboard or a lost radio is recoverable
+is refused for the same reason.
+
+THAT PROTECTION REACHED ONLY ONE BUS UNTIL 2026-09-01, and the gap was silent
+in the worst available way. The claims were computed once and handed to
+pci_items() alone, so a mounted USB disk printed "✓ aday" on its own row while
+the controller's PCI row -- given the identical claim -- refused. One fact, two
+answers, and the reachable one said yes: `guest usb --attach` lends the device,
+not the controller. The fix is a second index on the same claims, keyed by USB
+device rather than PCI address, filled by the same walk (_record) so the two
+can never disagree about whether the host is standing on a disk. What differs
+between the buses is only the unit that would carry it away, which is the real
+difference and now the only one. A lost keyboard or a lost radio is recoverable
 by shutting the guest down, so it warns rather than refuses -- but shutting a
 guest down takes an input device, so the last one the host has is refused too.
 Everything else is said loudly and allowed.
@@ -143,6 +154,31 @@ def _carriers(node: Path, depth: int = 0) -> set[str]:
     return found
 
 
+def _usb_carriers(node: Path, depth: int = 0) -> set[str]:
+    """The USB devices a block node ultimately lives on.
+
+    THE SECOND CARRIER EXISTS BECAUSE THE FIRST ONE IS TRUE. A disk in a USB
+    enclosure answers _carriers() with the xHCI's PCI address -- correct, and
+    the wrong unit: `guest usb` lends `3-1`, not the controller everything else
+    on the machine is plugged into. So the same block node is asked twice, once
+    per bus. The PCI answer guards the controller's row; this one guards the
+    row somebody would actually hand over.
+
+    Same slaves/ descent, for the same reason: a LUKS or LVM node has no USB
+    ancestor either, and stopping at it would let an encrypted volume on a
+    stick through.
+    """
+    if depth > 8 or not node.exists():
+        return set()
+    device = probe._usb_parent(node)
+    if device:
+        return {device}
+    found: set[str] = set()
+    for slave in sorted((node / "slaves").glob("*")):
+        found |= _usb_carriers(BLOCK / slave.name, depth + 1)
+    return found
+
+
 @dataclass
 class Claim:
     node: str                # nvme0n1p2
@@ -163,9 +199,23 @@ class StorageClaims:
     is used and how it is claimed.
     """
     reasons: dict[str, dict[str, Claim]] = field(default_factory=dict)
+    # THE SAME CLAIMS, KEYED THE OTHER WAY, AND IT IS A SECOND INDEX RATHER
+    # THAN A SECOND TABLE. One walk over mountinfo/swaps/fstab fills both, so
+    # the two can never disagree about whether the host is standing on a disk
+    # -- they can only disagree about which unit carries it, which is the
+    # actual difference between the buses.
+    usb: dict[str, dict[str, Claim]] = field(default_factory=dict)
 
     def add(self, address: str, node: str, where: str, source: str) -> None:
-        claims = self.reasons.setdefault(address, {})
+        self._add(self.reasons, address, node, where, source)
+
+    def add_usb(self, device: str, node: str, where: str, source: str) -> None:
+        self._add(self.usb, device, node, where, source)
+
+    @staticmethod
+    def _add(table: dict[str, dict[str, Claim]], key: str, node: str,
+             where: str, source: str) -> None:
+        claims = table.setdefault(key, {})
         claim = claims.get(node) or Claim(node=node, where=where)
         if source not in claim.sources:
             claim.sources.append(source)
@@ -176,6 +226,9 @@ class StorageClaims:
     def of(self, address: str) -> list[Claim]:
         return sorted(self.reasons.get(address, {}).values(),
                       key=lambda c: c.node)
+
+    def of_usb(self, device: str) -> list[Claim]:
+        return sorted(self.usb.get(device, {}).values(), key=lambda c: c.node)
 
 
 def host_storage_claims() -> StorageClaims:
@@ -196,15 +249,14 @@ def host_storage_claims() -> StorageClaims:
         major_minor, mountpoint = fields[2], fields[4]
         node = BLOCK / os.path.basename(
             os.path.realpath(Path("/sys/dev/block") / major_minor))
-        for address in _carriers(node):
-            claims.add(address, node.name, mountpoint, "bağlı")
+        _record(claims, node, mountpoint, "bağlı")
 
     for line in _lines(SWAPS)[1:]:
         spec = line.split()[0] if line.split() else ""
         if spec.startswith("/dev/"):
             node = _resolve_spec(spec)
-            for address in _carriers(node) if node else set():
-                claims.add(address, node.name, "takas", "takas alanı")
+            if node is not None:
+                _record(claims, node, "takas", "takas alanı")
 
     for line in _lines(FSTAB):
         stripped = line.strip()
@@ -216,10 +268,24 @@ def host_storage_claims() -> StorageClaims:
         node = _resolve_spec(fields[0])
         if node is None:
             continue
-        for address in _carriers(node):
-            claims.add(address, node.name, fields[1], "fstab")
+        _record(claims, node, fields[1], "fstab")
 
     return claims
+
+
+def _record(claims: StorageClaims, node: Path, where: str, source: str) -> None:
+    """File one block node under every unit that would carry it away.
+
+    ONE CALL SITE PER SOURCE, AND THAT IS THE POINT. The three loops above used
+    to each spell out `for address in _carriers(node)`, so adding the USB half
+    meant editing three places and any one of them could be missed -- which is
+    how the defect being fixed here got in: the claims were computed and then
+    handed to one bus. A source that reaches this function reaches both buses.
+    """
+    for address in _carriers(node):
+        claims.add(address, node.name, where, source)
+    for device in _usb_carriers(node):
+        claims.add_usb(device, node.name, where, source)
 
 
 def _lines(path: Path) -> list[str]:
@@ -481,13 +547,27 @@ def _host_keeps(usb_name: str, inputs: list[probe.InputDevice]) -> tuple[bool, b
 
 
 def usb_verdict(device: probe.UsbDevice, devices: list[probe.UsbDevice],
-                inputs: list[probe.InputDevice]) -> tuple[str, list[str]]:
+                inputs: list[probe.InputDevice],
+                claims: StorageClaims) -> tuple[str, list[str]]:
     """Whether this USB device may be lent to a guest, and what it costs.
 
-    THE ONE REFUSAL IS ABOUT BEING ABLE TO TAKE IT BACK. Everything else here
-    is recoverable by shutting the guest down, and shutting a guest down needs
-    a keyboard or a pointer. A machine whose only keyboard and only mouse are
-    both USB can therefore hand over exactly one of them; handing over the
+    TWO REFUSALS, AND THEY GUARD DIFFERENT THINGS. The first is about data and
+    is K14's, the same hard protection the PCI side has always had: a disk the
+    host has mounted, swaps onto or lists in fstab does not go to a guest. It
+    was missing here until 2026-09-01 and the gap was silent in the worst way
+    -- a mounted USB disk printed a clean "✓ aday" on its own row while the
+    controller's PCI row, fed the identical claim, refused. One fact, two
+    answers, and the reachable one said yes.
+
+    `claims` IS REQUIRED AND HAS NO DEFAULT, deliberately. A default of None
+    would let a caller opt out of the data protection by forgetting an
+    argument, and the caller that matters is `guest usb --attach` -- the one
+    command that actually takes the disk away.
+
+    THE SECOND REFUSAL IS ABOUT BEING ABLE TO TAKE IT BACK. Everything else
+    here is recoverable by shutting the guest down, and shutting a guest down
+    needs a keyboard or a pointer. A machine whose only keyboard and only mouse
+    are both USB can therefore hand over exactly one of them; handing over the
     second leaves nothing to type the command that undoes it. On this laptop
     the rule stays quiet -- the touchpad is I2C and never leaves -- and that is
     the point of counting what stays rather than what goes.
@@ -507,6 +587,16 @@ def usb_verdict(device: probe.UsbDevice, devices: list[probe.UsbDevice],
     cost: list[str] = []
     refused = False
     bluetooth = [d for d in devices if "btusb" in d.drivers]
+
+    # 1. Storage the host is standing on -- checked first, and the wording is
+    #    the PCI side's on purpose: one fact should read the same on both rows.
+    #    NOT counted as a cost: cost feeds _cost_verdict, which grades a row
+    #    the host merely pays for, and this is not a price but a refusal.
+    storage = claims.of_usb(device.name)
+    if storage:
+        refused = True
+        reasons.append("host'un depolaması: "
+                       + "; ".join(str(c) for c in storage))
 
     if "usbhid" in device.drivers:
         # One HID device registers several input nodes (a mouse announces a
@@ -536,12 +626,12 @@ def usb_verdict(device: probe.UsbDevice, devices: list[probe.UsbDevice],
     return (REFUSE if refused else _cost_verdict(cost)), reasons
 
 
-def usb_items(devices: list[probe.UsbDevice],
+def usb_items(devices: list[probe.UsbDevice], claims: StorageClaims,
               inputs: list[probe.InputDevice] | None = None) -> list[Item]:
     inputs = probe.input_devices() if inputs is None else inputs
     items: list[Item] = []
     for device in devices:
-        verdict, reasons = usb_verdict(device, devices, inputs)
+        verdict, reasons = usb_verdict(device, devices, inputs, claims)
         items.append(Item(
             bus="usb", ident=device.name, ids=device.ids,
             title=_usb_title(device),
@@ -676,7 +766,7 @@ def report(profile_name: str | None = None) -> int:
     claims = host_storage_claims()
     usb_devices = probe.usb_devices()
     pci, bridges = pci_items(machine, p, claims, usb_devices)
-    usb = usb_items(usb_devices)
+    usb = usb_items(usb_devices, claims)
     annotate_claimants(pci + usb, guests)
 
     print(paint("PCI — devir birimi IOMMU grubudur, cihaz değil", "1"))

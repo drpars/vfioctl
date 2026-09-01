@@ -265,6 +265,33 @@ def _pci_parent(path: Path) -> str | None:
     return None
 
 
+def _usb_parent(path: Path) -> str | None:
+    """The USB device a sysfs node hangs off, walking its real path up.
+
+    THE SAME QUESTION AS _pci_parent, ONE BUS DOWN, AND IT HAS TO BE ASKED
+    SEPARATELY. A block node on a USB enclosure answers _pci_parent with the
+    xHCI's address -- true, and the wrong unit: nobody hands over the
+    controller to lend a disk, they hand over `7-1`. Without this the disk's
+    own row has no way to know the host is standing on it.
+
+    THE PREDICATE IS usb_devices()' OWN, deliberately reused rather than
+    re-derived: a directory that carries idVendor, whose name has no colon (an
+    interface) and does not start with `usb` (a root hub). Names line up with
+    UsbDevice.name because both come from the same directory.
+
+    Terminates on its own at the PCI boundary -- `0000:07:00.3` and
+    `pci0000:00` carry colons, everything above them carries no idVendor.
+    """
+    node = Path(os.path.realpath(path))
+    for parent in (node, *node.parents):
+        name = parent.name
+        if not name or ":" in name or name.startswith("usb"):
+            continue
+        if (parent / "idVendor").is_file():
+            return name
+    return None
+
+
 def _usb_interfaces(device: Path) -> list[UsbInterface]:
     out: list[UsbInterface] = []
     for entry in sorted(device.glob(f"{device.name}:*")):

@@ -2303,7 +2303,12 @@ def cmd_usb(a):
             f"alacağını vendor:product ile ayırt edemez, devir yapılmadı")
 
     device = matching[0]
-    verdict, reasons = inventory.usb_verdict(device, devices, probe.input_devices())
+    # host_storage_claims() reads mountinfo, /proc/swaps and fstab -- so the
+    # refusal below sees a disk the host mounted after this guest was defined,
+    # which is exactly when somebody reaches for --attach without thinking.
+    verdict, reasons = inventory.usb_verdict(
+        device, devices, probe.input_devices(),
+        inventory.host_storage_claims())
     say(f"{device.ids} — {inventory._usb_title(device)} ({device.name})")
     for reason in reasons:
         say(f"  {reason}")
@@ -2528,8 +2533,9 @@ def _usb_status(name: str, devices: list, held: list, inventory, probe) -> int:
     print(f"Ödünç    : {len(held)} aygıt misafirde")
     print()
     inputs = probe.input_devices()
+    claims = inventory.host_storage_claims()
     for device in devices:
-        verdict, reasons = inventory.usb_verdict(device, devices, inputs)
+        verdict, reasons = inventory.usb_verdict(device, devices, inputs, claims)
         mark, colour = inventory.MARKS[verdict]
         where = "MİSAFİRDE" if (device.vendor, device.product) in held else "host"
         print(f"  {inventory.paint(mark, colour)} {device.ids}  {device.name:<6} "
