@@ -62,10 +62,11 @@ git config core.hooksPath .githooks
 
 ## Kullanım — sıfırdan çalışan bir misafire
 
-Aşağıdaki sıra bu makinede **uçtan uca koşuldu ve geçti** (2026-08-19). Örnek
-domain adı `win11-nvme`; kendi adınızı `--name` ile verirsiniz.
+Aşağıdaki sıra bu makinede **uçtan uca koşuldu ve geçti** (2026-08-19; kip 2 +
+`--secure-boot` + `--host-smbios` ile yeniden, 2026-09-02). Örnek domain adı
+`win11-nvme`; kendi adınızı `--name` ile verirsiniz.
 
-Toplam süre: kurulum ~8 dk (gözetimsiz), misafir tarafı ~7 dk.
+Toplam süre: kurulum ~8 dk (gözetimsiz), misafir tarafı ~7–10 dk.
 
 ### 1. Bu makine uygun mu
 
@@ -164,7 +165,8 @@ vfioctl guest --name win11-nvme build \
 
 Gözetimsiz koşar: cevap dosyasını üretir, domain'i tanımlar, Windows'u kurar,
 virtio sürücülerini ve qemu-guest-agent'ı yerleştirir. Bu makinede ölçüldü —
-kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, elle adım yok.
+kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, kip 2 + Secure Boot + host SMBIOS
+**8 dk 34 sn** (2026-09-02), elle adım yok.
 
 **Misafirin RAM'i ve işlemcisi burada verilir: `--memory` (MiB) ve `--vcpu`.**
 İkisi de öntanımlı (8192 / 8), yani yazmasanız da tur koşar — ama örnekte
@@ -237,7 +239,10 @@ SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable a�
 > `virsh undefine --nvram`) misafir bir sonraki açılışta boş şablondan doğar ve
 > Secure Boot **sessizce** kapanır: hata yok, çıkış kodu 0, misafir açılıyor.
 > `status` bunu ancak kaydı varstore ile karşılaştırarak görebiliyor, ve
-> gördüğünde **ÇELİŞKİ** diye basıyor.
+> gördüğünde **ÇELİŞKİ** diye basıyor. Tanımı yeniden yazan `eject` ve
+> `passthrough` varstore'a **dokunmuyor** (ölçüldü 2026-09-02: dosyanın
+> sha256'sı ikisinden önce ve sonra aynı, SB satırı çelişkisiz); dosyayı
+> değiştiren şey misafirin kendi açılış/kapanışıdır.
 
 > **⚠ BitLocker.** Secure Boot durumu değişince PCR7 değişir; disk BitLocker'lı
 > ise Windows açılışta kurtarma anahtarı isteyebilir ve anahtar elde değilse
@@ -300,6 +305,23 @@ SMBIOS : ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM | BIOS G513RM.327 | seri 
 > dizinli. `-smbios type=1,uuid=` komut satırında libvirt'in `-uuid`'sinden
 > **sonra** gelir ve QEMU'da sonraki kazanır (ölçüldü, QEMU 11.1.1) — domain
 > kendi UUID'sini tutar, misafir host'unkini görür.
+
+**İki bayrak birlikte, kip 2'de — bu makinede koşulan tam tur (2026-09-02):**
+
+```sh
+vfioctl guest --name win11-nvme build \
+  --system-nvme 0000:02:00.0 --secure-boot --host-smbios \
+  --win-iso ~/İndirilenler/win11.iso \
+  --user pars --password-file ~/.images/win11-nvme.pass \
+  --confirm-wipe
+```
+
+Turun içindeki sıra sabit: `sudo cat` (seri + UUID) → diskin geri okuması →
+tanım → SMBIOS geri okuması → anahtar kurulumu → ilk başlatma. `sudo` sorusu
+turun ilk saniyelerinde gelir ve cevaplanmadan hiçbir şey yazılmaz. Ölçüldü:
+**8 dk 34 sn**, ajan 6 dk 56 sn'de; kurulu misafir zorlayıcı Secure Boot
+altında açıldı (`Confirm-SecureBootUEFI` **True**) ve **soğuk açılışta** da
+lisanslı kaldı (`LicenseStatus=1`).
 
 #### Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil
 Ayrımın sebebi mekanizma:
@@ -428,7 +450,10 @@ masaüstünden de koşabilirsiniz. Günlük:
 `$XDG_STATE_HOME/vfioctl/setup.log` (öntanımlı `~/.local/state/vfioctl/`).
 
 Bu makinede ölçüldü: **7 dk 20 sn**, kart kod 10 → **kod 0**, VDD 2560x1440
-kartın üstünde render ediyor, LG host servisi çalışıyor.
+kartın üstünde render ediyor, LG host servisi çalışıyor. Yeniden 2026-09-02,
+zorlayıcı Secure Boot altındaki kip 2 misafirinde: **9 dk 37 sn** (NVIDIA
+sürücüsü bu turda indirildi), kart `CM_PROB_NONE`, konsol oturumu 6. adımın
+`autologon`'uyla açık geldi.
 → [setup](docs/TASARIM.md#setup--sıra-bir-bağımlılıktır)
 
 ### 9. Ekranı aç
