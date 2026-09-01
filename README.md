@@ -23,7 +23,8 @@ değiştirmeden önce orası okunur.
 
 `libvirt`, `qemu`, `edk2-ovmf`, `swtpm`, `virtio-win`, `xorriso`, Python 3.11+
 (`tomllib` için). Looking Glass için AUR'dan `looking-glass` +
-`looking-glass-module-dkms` (DKMS çekirdek başlıklarını ister).
+`looking-glass-module-dkms` (DKMS çekirdek başlıklarını ister). Secure Boot
+anahtarlarını kuracaksanız `virt-firmware` (`extra`) — yalnız o yol için.
 
 **Bu araç paket kurmaz** — eksik olanı ölçer ve komutu basar. Python tarafında
 depo dışı bağımlılık yok. Windows kurulum ISO'su kullanıcının kendisi tarafından
@@ -171,6 +172,48 @@ kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, elle adım yok.
 Sık kullanılan diğer bayraklar: `--memory` (MiB, öntanımlı 8192), `--vcpu` (8),
 `--locale` (`tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
 temizle). Tamamı için `vfioctl guest build --help`.
+
+**Secure Boot: `--secure-boot` (öntanımlı kapalı).** Şablon baştan beri Secure
+Boot **yetenekli** bir firmware tanımlıyor — Windows 11'in donanım denetimini
+bypass'sız geçmesinin sebebi o —, ama "yetenekli" ile "anahtarlar kurulu" ayrı
+cümleler. Bayrak, domain tanımlandıktan **sonra** ve misafir ilk kez
+başlatılmadan **önce** Microsoft anahtarlarını varstore'a yazar; libvirt'in o
+dosyayı ancak ilk başlatmada üretmesi tam olarak bu pencereyi bırakıyor.
+`virt-firmware` paketini ister (`extra`, AUR değil); yoksa tur **başında
+reddedilir**, sessizce atlanmaz.
+
+```sh
+vfioctl guest --name win11-nvme --disk ~/.images/win11-nvme.qcow2 build \
+  --secure-boot --size 64G --win-iso ~/İndirilenler/win11.iso \
+  --user pars --password-file ~/.images/win11-nvme.pass
+```
+
+Var olan bir domain için ayrı komut: `vfioctl guest --name <ad> secureboot`
+(misafir kapalı olmalı; varstore'un yedeğini alır, boot girdilerini korur).
+Durum `guest status`'ün **SB** satırında, **iki okuma yan yana** — varstore'da
+ne var, ve araç ne kurduğunu kaydetmiş:
+
+```
+SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable açık
+```
+
+> **⚠ Neden iki okuma.** Domain XML'i Secure Boot durumunu **söylemez**:
+> `enrolled-keys='no'` satırı anahtarlı misafirde de anahtarsızda da aynıdır,
+> çünkü o satır libvirt'in dosyayı *nasıl üreteceğini* anlatır, içinde ne
+> olduğunu değil. NVRAM silinirse (`guest clean`, `build --force`,
+> `virsh undefine --nvram`) misafir bir sonraki açılışta boş şablondan doğar ve
+> Secure Boot **sessizce** kapanır: hata yok, çıkış kodu 0, misafir açılıyor.
+> `status` bunu ancak kaydı varstore ile karşılaştırarak görebiliyor, ve
+> gördüğünde **ÇELİŞKİ** diye basıyor.
+
+> **⚠ BitLocker.** Secure Boot durumu değişince PCR7 değişir; disk BitLocker'lı
+> ise Windows açılışta kurtarma anahtarı isteyebilir ve anahtar elde değilse
+> misafir açılmaz. `--adopt` turu ve `secureboot` komutu bunu uyarır. Diske
+> **root sondasıyla** bakın: `sudo blkid -p <bölüm>`. Yetkisiz düz `blkid`
+> diski sondalamaz, `/run/blkid/blkid.tab` önbelleğini okur ve `rc=0` ile eski
+> bir cevap verebilir — bir kez verdi (aynı bölüm, aynı dakika: `ntfs` ↔
+> `BitLocker`). `blkid -p` yetkisiz koşarsa açıkça reddeder (rc=2), yani
+> sessizce yanlış cevap vermez.
 
 **Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil.**
 Ayrımın sebebi mekanizma:
@@ -452,6 +495,7 @@ silinmez, listelenir.
 | `guest passthrough` | kartı domain'e verir/alır | domain tanımı |
 | `guest nvme` | NVMe denetleyicisi verir/alır | domain tanımı |
 | `guest usb` | koşan misafire aygıt ödünç verir | hayır (canlı) |
+| `guest secureboot` | varstore'a Secure Boot anahtarlarını kurar | NVRAM + domain kaydı |
 | `guest eject` | kurulum ortamını sürücüden çıkarır | domain tanımı |
 | `guest autologon` | konsol oturumunu açar | misafir kaydı |
 | `guest status` / `screenshot` | durum / ekran görüntüsü | hayır |

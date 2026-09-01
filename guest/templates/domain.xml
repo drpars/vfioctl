@@ -14,6 +14,17 @@
       generates them. Hand-written addresses are a conflict waiting for the day
       a <hostdev> gets added.
 
+  enrolled-keys='no' STAYS, AND IT IS NOT THE DOMAIN'S SECURE BOOT STATE. It is
+  a request about how libvirt would CREATE the varstore, and 'yes' is not
+  available here: both firmware descriptors under /usr/share/qemu/firmware that
+  offer secure-boot name the empty OVMF_VARS.4m.fd as their template and
+  neither declares the feature, so asking for it sends libvirt looking for a
+  firmware this machine does not have (measured 2026-09-01). build.py's
+  --secure-boot writes the keys into the store itself, between the define and
+  the first start. The consequence is that THIS LINE READS THE SAME EITHER WAY,
+  which is exactly why the enrollment is also recorded under <metadata> — see
+  the secure-boot section in build.py.
+
   ONE TEMPLATE, THREE ROUNDS. The SYSTEM slot below is filled with either a
   qcow2 disk or a handed-over NVMe controller, and the MEDIA slot with the
   install discs or with nothing at all. The third round is the adopting one: it

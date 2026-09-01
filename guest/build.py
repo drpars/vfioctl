@@ -1,11 +1,13 @@
 """Build a Windows guest unattended, onto a blank disk or a whole NVMe drive.
 
     ./vfioctl guest build            # the whole round, ~7-10 min, unattended
+    ./vfioctl guest build --secure-boot                 # ... with keys enrolled
     ./vfioctl guest build --system-nvme 0000:02:00.0   # ... onto a real drive
     ./vfioctl guest build --adopt --system-nvme 0000:02:00.0   # ... around one
     ./vfioctl guest setup            # push and drive the guest-side scripts
     ./vfioctl guest passthrough      # give the domain the dGPU (or --off)
     ./vfioctl guest nvme             # give the domain a whole NVMe controller
+    ./vfioctl guest secureboot       # enroll the keys into an existing domain
     ./vfioctl guest eject            # take the finished install media out
     ./vfioctl guest status           # where is it now
     ./vfioctl guest screenshot       # what is on its screen
@@ -123,6 +125,22 @@ whether the drive boots means reading its content, and nothing in this tool
 reads disk content -- inventory's "✓" has never meant "empty", and this flag's
 silence has never meant "bootable". The round defines the domain and says so;
 the firmware answers the rest on a first start that is the user's own command.
+
+SECURE BOOT IS OPT-IN, AND ITS STATE LIVES WHERE NO XML CAN SAY IT. The domain
+has always been secure-boot CAPABLE -- the firmware, the SMM feature and the
+TPM are what let the unattended round pass Windows 11's hardware check without
+a bypass -- and that is a different sentence from "the keys are in". The keys
+live in the per-domain varstore and nowhere else: enrolled-keys='no' reads
+identically before and after, so a store that goes back to the empty template
+takes Secure Boot with it and reports nothing at all. --secure-boot enrolls
+after the define and before the first start, which is the one window libvirt
+leaves open; `secureboot` does the same to a domain that already exists, which
+is what repairs the regression; and `status` prints the store's state next to
+this tool's own record of it, because the disagreement between them is the only
+readable symptom. The section above enroll_secure_boot() carries the
+measurements. Default off: enrolling needs virt-firmware, and a default that
+fails on a machine missing an optional package would be a worse trade than a
+flag that has to be typed.
 
 NOTHING PERSONAL REACHES THE REPOSITORY. The account name, the password, the
 locale and the ISO path are asked at run time or passed as flags; the rendered
@@ -951,6 +969,329 @@ def domain_exists(name: str) -> bool:
 def domain_state(name: str) -> str:
     r = virsh("domstate", name, check=False)
     return r.stdout.strip() if r.returncode == 0 else "(tanımsız)"
+
+
+# --------------------------------------------------------------------------- #
+# secure boot: the answer is in the varstore, and the XML cannot say it
+# --------------------------------------------------------------------------- #
+
+# WHY THIS IS A STEP HERE AND NOT AN ATTRIBUTE IN THE TEMPLATE. libvirt has the
+# knob -- <feature enabled='yes' name='enrolled-keys'/> -- and on this machine
+# it is not an option: both firmware descriptors under /usr/share/qemu/firmware
+# that offer secure-boot name the EMPTY OVMF_VARS.4m.fd as their nvram template
+# and neither declares `enrolled-keys`, so asking for it sends libvirt looking
+# for a firmware that is not installed here (measured 2026-09-01, Arch's
+# edk2-ovmf). The template therefore keeps enrolled-keys='no' and the keys go
+# in the way the first enrolling round put them in by hand: virt-fw-vars.
+#
+# WHERE THE HOOK GOES, MEASURED RATHER THAN ASSUMED (2026-09-01, libvirt
+# 12.7.0, throwaway domain). `define` resolves the firmware and writes both
+# paths into the stored XML -- <loader> and the <nvram template='…'> element
+# naming …_VARS.fd -- but it does NOT create the file. libvirt creates it from
+# the template on start, and only when it is missing, so a varstore written
+# between define and the first start is the one the guest boots with. End to
+# end on that domain: enrolled after define, sha256 unchanged across `start`,
+# and after a real firmware boot PK/KEK/db/SecureBootEnable were all still
+# there with the firmware's own variables (BootOrder, certdb, VendorKeysNv)
+# written on top.
+#
+# THE FAILURE MODE IS SILENCE, WHICH IS WHY THERE IS ALSO A RECORD. Nothing in
+# the domain XML changes when the keys go in: enrolled-keys='no' reads the same
+# on an enrolled guest as on a bare one, because it describes how libvirt would
+# CREATE a store it never created. Delete the nvram -- `clean` does, and
+# `build --force` calls `clean` -- and the next start comes up off the empty
+# template with Secure Boot gone: no error, rc 0, a guest that boots. The mark
+# written below is the second and independent signal, and `status` reads both.
+# A record with no keys behind it is the one combination that means something
+# went backwards, and it is unreadable from either half alone.
+#
+# WHAT THE VARSTORE CANNOT ANSWER. `SecureBoot` and `SetupMode` -- the two
+# variables a reader reaches for first -- are VOLATILE in edk2 and never reach
+# the file. What the file answers is "are the keys enrolled and is OVMF's own
+# switch on"; "is it enforcing right now" is a sentence about a running guest
+# and needs the guest to say it (Confirm-SecureBootUEFI, measured 2026-09-01).
+
+SECURE_BOOT_RECORD = "secure-boot"
+
+SB_TOOL = "virt-fw-vars"
+SB_PACKAGE = "virt-firmware"
+
+# The three names that say the keys are in, plus the switch OVMF itself reads.
+SB_KEY_VARS = ("PK", "KEK", "db")
+SB_ENABLE_VAR = "SecureBootEnable"
+
+# --microsoft-db all IS DELIBERATE, AND THE CARD IS WHY. A handed-over GPU's
+# option ROM is verified under Secure Boot, and the CA that signs this one
+# (ms-uefi-rom-2023) is absent from the narrower profiles. Measured 2026-09-01:
+# with `all`, the guest came up with the RTX 3060 at CM_PROB_NONE -- no Code
+# 43, no Code 10. A narrower db is the kind of choice whose cost shows up only
+# on the machine this tool exists for, and only after a handover.
+SB_ENROLL_ARGS = ("--enroll-microsoft", "--microsoft-db", "all",
+                  "--microsoft-kek", "all", "--sb")
+
+# What a look at the varstore can conclude. Only ENROLLED means the keys are
+# in; PENDING is the normal state of a domain that has never started, and
+# UNREADABLE is a missing tool rather than a missing key -- a different
+# sentence, which must not be printed as if it were the same one.
+SB_ENROLLED = "enrolled"
+SB_DISABLED = "disabled"
+SB_SETUP = "setup"
+SB_PENDING = "pending"
+SB_UNREADABLE = "unreadable"
+SB_NO_FIRMWARE = "no-firmware"
+
+
+def firmware_store(name: str) -> tuple[Path, Path] | None:
+    """(nvram template, this domain's varstore) as the DEFINED domain has them.
+
+    READ BACK FROM libvirt RATHER THAN COMPOSED HERE, and the reason is that
+    every part of the obvious guess belongs to the host. The directory comes
+    from qemu.conf's nvram path, the file name from libvirt's own convention,
+    and which OVMF build got picked from whichever firmware descriptor matched
+    the requested features. `define` has already answered all three and written
+    the answers into the stored XML, so this asks rather than reconstructs.
+
+    None when there is no nvram element to read, which is the honest answer for
+    a BIOS domain and for a name that is not defined at all.
+    """
+    r = virsh("dumpxml", name, check=False)
+    if r.returncode != 0:
+        return None
+    try:
+        root = ElementTree.fromstring(r.stdout)
+    except ElementTree.ParseError:
+        return None
+    element = root.find("./os/nvram")
+    if element is None:
+        return None
+    template = element.get("template")
+    store = (element.text or "").strip()
+    if not template or not store:
+        return None
+    return Path(template), Path(store)
+
+
+def varstore_vars(path: Path) -> dict[str, str] | None:
+    """Every variable in a varstore as name -> hex data, or None if unreadable.
+
+    --output-json AND NOT --print. The pretty printer is written for people and
+    its columns are free to move; the json form carries a version field and
+    each variable's raw data, which is what a verdict should rest on (measured
+    2026-09-01, virt-firmware 26.8.1: version 2, a `variables` list of
+    name/guid/attr/data). The empty OVMF template reads back as an empty list
+    rather than an error, which is exactly the answer a store that has never
+    been enrolled into should give.
+
+    None means "could not read" and never "nothing there". A missing tool and
+    an empty store are different sentences, and only one of them is a fault --
+    collapsing them is how a machine without virt-firmware would get told its
+    Secure Boot had been switched off.
+    """
+    if not shutil.which(SB_TOOL) or not path.is_file():
+        return None
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "vars.json"
+        r = run([SB_TOOL, "-i", str(path), "--output-json", str(out)],
+                check=False)
+        if r.returncode != 0 or not out.is_file():
+            return None
+        try:
+            data = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+    if not isinstance(data, dict):
+        return None
+    return {v["name"]: str(v.get("data", ""))
+            for v in data.get("variables", [])
+            if isinstance(v, dict) and v.get("name")}
+
+
+def secure_boot_state(name: str) -> tuple[str, str]:
+    """What this domain's varstore says, as a verdict and one line of why."""
+    store = firmware_store(name)
+    if store is None:
+        return SB_NO_FIRMWARE, "tanım <os firmware='efi'> taşımıyor"
+    _, path = store
+    if not path.exists():
+        return SB_PENDING, (f"libvirt ilk başlatmada boş şablondan üretecek "
+                            f"({path})")
+    variables = varstore_vars(path)
+    if variables is None:
+        if not shutil.which(SB_TOOL):
+            return SB_UNREADABLE, (f"{SB_TOOL} kurulu değil -- sudo pacman -S "
+                                   f"{SB_PACKAGE}")
+        return SB_UNREADABLE, f"{path}"
+    missing = [v for v in SB_KEY_VARS if v not in variables]
+    if missing:
+        return SB_SETUP, "eksik değişken: " + ", ".join(missing)
+    # A one-byte boolean; "01" is on and "00" is off (virt-firmware writes it
+    # that way and edk2 reads any non-zero as true). Keys with the switch off
+    # is its own state and not a variant of "enrolled": the firmware comes up
+    # not enforcing, and everything the enrollment was for is absent.
+    if variables.get(SB_ENABLE_VAR, "").lstrip("0") == "":
+        return SB_DISABLED, f"{SB_ENABLE_VAR}=off -- firmware zorlamıyor"
+    return SB_ENROLLED, f"PK+KEK+db kurulu, {SB_ENABLE_VAR} açık"
+
+
+def record_secure_boot(name: str) -> None:
+    """Write down that this domain's varstore was enrolled, and when.
+
+    Read-modify-write like record_nvme(), because `--set` replaces the whole
+    namespace block and a sibling left out of the payload is gone.
+    """
+    root = marker_block(name)
+    if root is None:
+        root = ElementTree.Element(MARKER_KEY)
+    for element in list(root.findall(SECURE_BOOT_RECORD)):
+        root.remove(element)
+    element = ElementTree.SubElement(root, SECURE_BOOT_RECORD)
+    element.set("enrolled", "yes")
+    element.set("at", time.strftime("%Y-%m-%d"))
+    element.set("keys", "microsoft-db-all")
+    write_marker(name, root)
+
+
+def secure_boot_record(name: str) -> dict[str, str] | None:
+    """The enrollment note this tool left on the domain, or None."""
+    root = marker_block(name)
+    if root is None:
+        return None
+    element = root.find(SECURE_BOOT_RECORD)
+    return dict(element.attrib) if element is not None else None
+
+
+SB_LABELS = {
+    SB_ENROLLED: "anahtarlı",
+    SB_DISABLED: "ANAHTARLI AMA KAPALI",
+    SB_SETUP: "anahtarsız (Setup Mode)",
+    SB_PENDING: "varstore henüz yok",
+    SB_UNREADABLE: "okunamadı",
+    SB_NO_FIRMWARE: "UEFI varstore yok",
+}
+
+
+def report_secure_boot(name: str) -> None:
+    """Print the store's state and this tool's record of it, side by side.
+
+    TWO READINGS, BECAUSE NEITHER ONE ALONE CARRIES THE FAULT. "No keys" is the
+    correct and permanent state of a guest nobody enrolled, so it cannot be
+    printed as a problem; a record saying they were put in is what turns the
+    same reading into one. The pair is the shape this workspace keeps coming
+    back to -- a state plus a second, independent signal about the same thing.
+
+    Silent only when there is nothing to say at all: no firmware store and no
+    record, which is a BIOS domain or somebody else's guest.
+    """
+    verdict, detail = secure_boot_state(name)
+    record = secure_boot_record(name)
+    if verdict == SB_NO_FIRMWARE and record is None:
+        return
+    stamp = f" | kayıt {record.get('at') or 'tarihsiz'}" if record else ""
+    print(f"SB     : {SB_LABELS.get(verdict, verdict)}{stamp} -- {detail}")
+    if record and verdict in (SB_SETUP, SB_PENDING, SB_DISABLED):
+        # THE LOUD CASE. Everything else on this line is information; this one
+        # is the regression the feature exists to make visible, and it has no
+        # other symptom -- the guest boots, the XML is unchanged, rc is 0.
+        print("         ÇELİŞKİ: kayıt 'kuruldu' diyor, varstore demiyor. "
+              "nvram silinmiş olabilir (guest clean, build --force, ya da "
+              "virsh undefine --nvram); misafir Secure Boot'suz açılır.")
+        print(f"         geri koymak: "
+              f"{self_cmd('guest', '--name', name, 'secureboot')}")
+    elif verdict == SB_SETUP and not record:
+        print(f"         kurmak: "
+              f"{self_cmd('guest', '--name', name, 'secureboot')}")
+
+
+def warn_bitlocker() -> None:
+    """The one risk this tool cannot measure for the user, and how to measure it.
+
+    PAID FOR ON 2026-09-01. Turning Secure Boot on changes PCR7, and a
+    BitLocker-protected Windows then asks for its recovery key at boot; without
+    the key that guest does not come up. This tool does not read disk content,
+    so it cannot answer whether that applies -- but it can name the command
+    that answers it and the one that lies about it. Plain `blkid` reads
+    /run/blkid/blkid.tab and said TYPE="ntfs" with rc 0 on the same partition
+    that root's probe called TYPE="BitLocker", in the same minute on the same
+    machine. The cached answer is not marked as cached anywhere in the output.
+    """
+    say("UYARI -- diskte BitLocker varsa: Secure Boot'u açmak PCR7'yi "
+        "değiştirir ve Windows açılışta KURTARMA ANAHTARI isteyebilir. "
+        "Anahtar elde değilse misafir açılmaz.")
+    say("  bu tur diskin içeriğini OKUMADI; doğru sonda root ister ve "
+        "yetkisiz koşarsa açıkça reddeder:")
+    say("    sudo blkid -p <bölüm>   # yetkisizken 'Erişim engellendi', rc=2 "
+        "-- yani sessizce yanlış cevap vermez")
+    say("    lsblk -f                # ikinci, bağımsız sinyal (udev)")
+    say("  yetkisiz düz `blkid` bunların yerine önbelleği okur ve rc=0 ile "
+        "eski bir cevabı verebilir -- bir kez verdi.")
+
+
+def enroll_secure_boot(name: str) -> None:
+    """Enroll Microsoft's keys into this domain's varstore. Dies on any doubt.
+
+    THE WRITE IS A CLAIM AND THE READ-BACK IS THE EVIDENCE, which is why this
+    does not end at virt-fw-vars' exit code. It re-reads the store it just
+    wrote and refuses the round unless the verdict is ENROLLED -- a store that
+    comes back in Setup Mode with rc 0 is precisely the silent failure the
+    whole feature exists to close.
+
+    AN EXISTING STORE IS ENROLLED INTO, NOT REPLACED. Right after `build`
+    defines a domain there is none, so the template is the input; but the same
+    function is what a store carrying real boot entries would go through, and
+    the enrolling round on 2026-09-01 measured that this preserves them (4
+    Boot#### entries in, 4 out, Windows Boot Manager still first). A backup is
+    taken first, for the same reason that round took one.
+
+    WRITTEN BESIDE AND MOVED INTO PLACE. virt-fw-vars reads its input whole
+    before writing, so -i and -o naming one file would very likely work; "very
+    likely" is not the standard for the file a guest boots from, and a rename
+    inside the directory costs nothing.
+    """
+    store = firmware_store(name)
+    if store is None:
+        die(f"'{name}' UEFI varstore taşımıyor -- Secure Boot kurulamaz. "
+            f"Şablon <os firmware='efi'> ile tanımlar.")
+    template, varstore = store
+    if not os.access(varstore.parent, os.W_OK):
+        die(f"varstore dizinine yazılamıyor: {varstore.parent}. Bu makinede "
+            f"qemu.conf misafirleri bu kullanıcı adına koşturuyor ve dizin ona "
+            f"ait; başka bir kurulumda dizin root'undur ve enrollment'ı o "
+            f"kullanıcı yapar.")
+
+    source = varstore if varstore.is_file() else template
+    if not source.is_file():
+        die(f"nvram şablonu okunamıyor: {source}")
+    if varstore.is_file():
+        backup = varstore.with_name(
+            f"{varstore.name}.bak-{time.strftime('%Y-%m-%d-%H%M%S')}")
+        shutil.copy2(varstore, backup)
+        say(f"varstore yedeği alındı: {backup}")
+
+    fresh = varstore.with_name(f"{varstore.name}.new")
+    r = run([SB_TOOL, "-i", str(source), "-o", str(fresh), *SB_ENROLL_ARGS],
+            check=False)
+    if r.returncode != 0 or not fresh.is_file():
+        fresh.unlink(missing_ok=True)
+        tail = (r.stderr or "").strip().splitlines()
+        die(f"{SB_TOOL} başarısız (rc={r.returncode})"
+            + (f": {tail[-1]}" if tail else ""))
+    # 0600 before the rename and not after: libvirt's own stores are 0600 while
+    # virt-fw-vars writes 0644 (measured), so the window in which a
+    # world-readable varstore sits at the final path is closed by ordering.
+    fresh.chmod(0o600)
+    os.replace(fresh, varstore)
+
+    verdict, detail = secure_boot_state(name)
+    if verdict != SB_ENROLLED:
+        die(f"enrollment doğrulanamadı -- varstore geri okundu ve "
+            f"'{verdict}' dedi: {detail}. Dosya: {varstore}")
+    record_secure_boot(name)
+    say(f"Secure Boot kuruldu: {detail}")
+    say(f"  varstore: {varstore}")
+    say(f"  kayıt:    metadata'ya <{SECURE_BOOT_RECORD} enrolled=\"yes\"/> "
+        f"yazıldı -- XML'in enrolled-keys='no' satırı bunu SÖYLEMEZ, ikinci "
+        f"sinyal o yüzden tutuluyor.")
+    say(f"  durum:    {self_cmd('guest', '--name', name, 'status')}")
 
 
 # --------------------------------------------------------------------------- #
@@ -3678,6 +4019,18 @@ def cmd_build(a):
     # /proc/meminfo, so a mistyped --memory costs no image, no ISO and no probe.
     guard_resources(a.memory, a.vcpu)
 
+    # AND THE SECOND CHEAPEST, FOR THE SAME REASON. --secure-boot needs a tool
+    # this project does not otherwise depend on, and finding that out after an
+    # unattended install has run is finding it out at the worst moment. The
+    # package is named and not installed: that rule is CLAUDE.md's and it holds
+    # here for the ordinary reason -- an AUR helper's discipline is not
+    # something to reproduce inside a build round.
+    if a.secure_boot and not shutil.which(SB_TOOL):
+        die(f"--secure-boot için '{SB_TOOL}' gerekli, kurulu değil. "
+            f"Kurulumu: sudo pacman -S {SB_PACKAGE} "
+            f"(depo: extra -- AUR değil). Bayraksız tur Secure Boot'suz, yani "
+            f"bugünkü davranışla aynı şekilde koşar.")
+
     # WHICH KIND OF SYSTEM DISK, AND WHY THE TWO CANNOT BE COMBINED. A domain
     # has one system disk; offering both flags at once would leave `clean` with
     # two candidates and no way to tell which one the guest boots from -- and
@@ -3880,6 +4233,39 @@ def cmd_build(a):
             f"role={NVME_ROLE_SYSTEM} -- her başlatmadan önce adresin hâlâ "
             f"bunu taşıdığı doğrulanır")
 
+    # 4b. THE KEYS, AND THIS IS THE ONLY WINDOW THEY FIT IN. The domain now has
+    #     a resolved <nvram> path and no file at it; libvirt creates that file
+    #     on start and only when it is missing, so everything after `start` is
+    #     too late and everything before `define` has no path to write to.
+    #     Both modes come through here, because a Windows on an adopted drive
+    #     wants Secure Boot at least as much as a freshly installed one.
+    if a.secure_boot:
+        enroll_secure_boot(a.name)
+        if adopt:
+            # The adopted drive is the only one of the three modes that can
+            # already carry an encrypted system: mode 1 creates an empty image
+            # and mode 2 is about to repartition the drive it was handed.
+            warn_bitlocker()
+            # THE UNDO IS NAMED BECAUSE THE WARNING ARRIVES AFTER THE WRITE.
+            # Nothing has booted yet, so backing out is still free -- and the
+            # way out is the same mechanism the enrollment used: libvirt makes
+            # the store from the empty template whenever it is missing.
+            store = firmware_store(a.name)
+            if store:
+                say(f"  geri almak (misafir henüz açılmadı): rm {store[1]} "
+                    f"-- libvirt ilk başlatmada boş şablondan yeniden üretir "
+                    f"ve Secure Boot kapalı gelir.")
+        else:
+            # THE SENTENCE IS MEASURED AND SAYS SO. "An installed Windows
+            # boots under enforcing Secure Boot" and "an unattended Setup
+            # completes under it" are two different claims; the second one was
+            # run on this machine on 2026-09-01 rather than reasoned from the
+            # first. Printing the number is what keeps the next reader from
+            # having to re-derive whether this path is known to work.
+            say("NOT: kurulum bundan sonra zorlayıcı Secure Boot altında "
+                "koşacak -- bu makinede ölçüldü (2026-09-01, tr-TR 25H2 "
+                "medyası, gözetimsiz tur 8 dk 51 sn'de bitti).")
+
     if adopt:
         # The round ends at a definition, and the last thing it does is read
         # that definition rather than trust the branch above.
@@ -3978,9 +4364,18 @@ def cmd_status(a):
     error anywhere else in the stack; without this line the next step is taking
     the working parts apart. It is only asked of a running guest, since the
     reading comes from the host application's own log.
+
+    AND THE SECURE BOOT LINE IS HERE BECAUSE ITS FAULT IS INVISIBLE EVERYWHERE
+    ELSE. A varstore that went back to the empty template takes Secure Boot
+    with it and reports nothing: the domain still boots, the XML still says
+    enrolled-keys='no' exactly as it did while the keys were in, and rc stays
+    0. Two readings are printed side by side for that reason -- what is in the
+    store, and what this tool recorded putting there. Either alone is a state;
+    the disagreement is the fault.
     """
     print(f"domain : {a.name} -> {domain_state(a.name)}")
     if domain_exists(a.name):
+        report_secure_boot(a.name)
         alive = agent_ping(a.name)
         print(f"ajan   : {'yanıt veriyor' if alive else 'yok'}")
         r = virsh("domifaddr", a.name, "--source", "agent", check=False)
@@ -4003,6 +4398,67 @@ def cmd_status(a):
     workdir = IMAGES / f"{a.name}-unattend"
     if workdir.exists():
         print(f"çalışma: {workdir}")
+    return 0
+
+
+def cmd_secureboot(a):
+    """Put the keys into an existing domain's varstore -- the repair path.
+
+    WHY THIS EXISTS AND `build --secure-boot` IS NOT ENOUGH. The regression the
+    status line detects -- record says enrolled, store says Setup Mode -- has
+    exactly one cause, a varstore that went back to the empty template, and
+    rebuilding the guest is not a repair for it. It is the same enrollment
+    either way; what differs is that this one runs against a domain that
+    already exists and may already carry a system, which is why the question
+    below gets asked here and not there.
+
+    IT DOES NOT ASK guard(). The mark answers "did this tool build the domain",
+    and the destructive paths read it because they delete things. This writes
+    one file, keeps a copy of what was there, and refuses a running guest;
+    refusing an unmarked domain would mean the hand-made guest on this very
+    machine -- the one with the most to gain -- could never be enrolled, and
+    the precedent for writing into a domain we did not build is already here
+    (`nvme --attach` records an identity in one).
+    """
+    if not domain_exists(a.name):
+        die(f"'{a.name}' tanımlı değil")
+    # THE STORE IS OPEN AS pflash WHILE THE GUEST RUNS, so writing it under a
+    # live qemu is writing under a process that has its own copy of the same
+    # bytes. Refused rather than raced.
+    state = domain_state(a.name)
+    if state != "shut off":
+        die(f"'{a.name}' şu an '{state}' -- varstore koşan qemu'nun elinde. "
+            f"Önce kapatın: virsh -c {URI} shutdown {a.name}")
+    if not shutil.which(SB_TOOL):
+        die(f"'{SB_TOOL}' kurulu değil. Kurulumu: sudo pacman -S {SB_PACKAGE} "
+            f"(depo: extra -- AUR değil).")
+
+    verdict, detail = secure_boot_state(a.name)
+    say(f"şu anki durum: {SB_LABELS.get(verdict, verdict)} -- {detail}")
+    if verdict == SB_NO_FIRMWARE:
+        die(f"'{a.name}' UEFI varstore taşımıyor -- Secure Boot'un yeri yok.")
+    if verdict == SB_ENROLLED:
+        # NOTHING TO ENROLL, BUT POSSIBLY SOMETHING TO RECORD. A store that
+        # was enrolled by hand -- the way the first one was -- has the keys and
+        # no note, so `status` cannot tell it apart from one that never had
+        # any if the keys later go. Writing the missing half is the whole
+        # repair here, and it touches no file the guest boots from.
+        if secure_boot_record(a.name) is None:
+            record_secure_boot(a.name)
+            say("anahtarlar zaten kurulu; eksik olan kayıt yazıldı.")
+        else:
+            say("anahtarlar kurulu ve kayıt yerinde -- yapılacak bir şey yok.")
+        return 0
+
+    warn_bitlocker()
+    if not a.yes:
+        if not sys.stdin.isatty():
+            die("onay sorulacak bir terminal yok. Bilerek isteniyorsa: "
+                + self_cmd(*redacted_argv(), "--yes"))
+        if input(f"  '{a.name}' için Secure Boot kurulsun mu? "
+                 f"Onaylamak için EVET yazın > ").strip() != "EVET":
+            die("onaylanmadı -- hiçbir şey yapılmadı.")
+    enroll_secure_boot(a.name)
     return 0
 
 
@@ -4336,10 +4792,33 @@ def main(argv: list[str] | None = None) -> int:
                         "diske hiçbir kipte yazmaz)")
     b.add_argument("--gpu-name", default="",
                    help="VDD'nin render edeceği bağdaştırıcı (boşsa misafirde keşfedilir)")
+    # DEFAULT off, AND THAT IS A DECISION RATHER THAN CAUTION FOR ITS OWN SAKE.
+    # Enrolling needs virt-firmware, which this project does not otherwise
+    # depend on; a default-on flag would turn `build` into a command that fails
+    # on a machine where everything else is present. The other way out --
+    # default on, skip quietly when the tool is missing -- is the silent
+    # failure this whole feature was written to close, arriving through the
+    # front door. So the flag is opt-in and its absence changes nothing.
+    #
+    # BooleanOptionalAction gives --no-secure-boot for free, which is worth
+    # having even though it is today's default: a round that means "no keys" on
+    # purpose can say so, and the help text prints the default either way.
+    b.add_argument("--secure-boot", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="tanımdan sonra varstore'a Microsoft anahtarlarını kur "
+                        f"({SB_TOOL} gerekir; misafir zorlayıcı Secure Boot "
+                        f"ile açılır)")
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("status", help="domain ve ajan durumu")
     s.set_defaults(func=cmd_status)
+
+    sb = sub.add_parser("secureboot",
+                        help="var olan bir domain'in varstore'una anahtarları "
+                             "kur (onarım yolu)")
+    sb.add_argument("--yes", action="store_true",
+                    help="BitLocker uyarısının onayını sorma")
+    sb.set_defaults(func=cmd_secureboot)
 
     sc = sub.add_parser("screenshot", help="ekran görüntüsü al")
     sc.add_argument("--out", default="")

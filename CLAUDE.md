@@ -43,6 +43,15 @@ yazılmayan muafiyet, kuralı ilk aykırı komutta yalana çevirir:
 - **Host'un hiçbir şeyini hareket ettirmeyen yollar** — `build --disk` bir imaj
   ve **kartsız** bir domain üretir. Sınıf dışı makinede koşar ve yalnızca
   Looking Glass'sız kalır; `ivshmem_parts()` bunu düşmek yerine **söyler**.
+  **`guest secureboot` de burada** (2026-09-01): yazdığı tek şey o domain'in
+  kendi NVRAM dosyası artı bir metadata kaydı, kartın hiçbir yoluna dokunmuyor,
+  ve makinenin sınıfı Secure Boot hakkında bir şey söylemiyor. Kendi frenleri
+  ayrı ve dar: misafir **koşuyorsa reddeder** (varstore o an qemu'nun pflash'i),
+  varstore'un yedeğini alır, yazdığını **geri okur**, ve BitLocker/PCR7 uyarısını
+  `EVET` ile onaylatır (`--yes` geçer, tty yoksa reddeder). `<built-by>` işaretini
+  **sormaz** — sorsaydı bu makinedeki elle kurulmuş misafir hiç anahtar
+  alamazdı, ve tanımadığımız domain'e yazma emsali zaten var
+  (`nvme --attach` kimlik kaydı).
 - **Sorusunun daha dar ve daha sert sahibi olan yollar** — üçü de
   `core.inventory`'ye: `guest nvme --attach` bayraksız K14 reddine, `guest usb`
   `usb_verdict()`'in `REFUSE`'una, `build --adopt` de aynı K14 reddine cevap
@@ -171,6 +180,12 @@ Bu projede "çalışıyor" demenin bedeli ölçmektir; kod da böyle yazılır.
   başlık da güncellenir.
 - **Bağımlılık yok.** Standart kütüphane (`tomllib` dahil) + sistemde zaten olan
   araçlar (`virsh`, `qemu-img`, `xorriso`). Yeni bağımlılık bir karardır.
+  **Verilmiş tek karar `virt-firmware` (2026-09-01)**, ve şartları yazılı:
+  yalnız Secure Boot yolunda gerekir, `optdepends`'tedir, ve **öntanımlı
+  kapalıdır** — yani onsuz makinede `guest build` bugünkü davranışıyla koşar.
+  Eksikse **turun başında reddedilir ve paket adı basılır**; sessizce atlamak
+  yasak, çünkü atlanan enrollment tam olarak bu özelliğin kapatmak için
+  yazıldığı sessiz arızanın kendisi olurdu.
 - **Kişisel hiçbir değer depoya girmez:** hesap adı, parola, yerel ayar, ISO
   yolu çalışma anında verilir. Depoya **şablon** girer. `.githooks/pre-commit`
   gitleaks koşar; yeni klonda `git config core.hooksPath .githooks`.

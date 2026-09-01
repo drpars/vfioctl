@@ -91,6 +91,7 @@ optdepends=(
 	'nvidia-utils: nvidia-smi, used by selftest to name what still holds the card'
 	'swtpm: TPM for the Windows 11 guest'
 	'edk2-ovmf: UEFI firmware for the guest'
+	'virt-firmware: virt-fw-vars, for enrolling Secure Boot keys into a domain'
 )
 source=()
 
