@@ -149,13 +149,14 @@ satır, gerisi (`passthrough`, `setup`, `status`, `clean`) ikisinde de aynı:
 ```sh
 # Kip 1 — sistem diski bir qcow2 imajı
 vfioctl guest --name win11-nvme --disk ~/.images/win11-nvme.qcow2 build \
-  --size 64G \
+  --size 64G --memory 8192 --vcpu 8 \
   --win-iso ~/İndirilenler/win11.iso \
   --user pars --password-file ~/.images/win11-nvme.pass
 
 # Kip 2 — sistem diski fiziksel bir NVMe denetleyicisi (adres: adım 3)
 vfioctl guest --name win11-nvme build \
   --system-nvme 0000:02:00.0 \
+  --memory 8192 --vcpu 8 \
   --win-iso ~/İndirilenler/win11.iso \
   --user pars --password-file ~/.images/win11-nvme.pass \
   --confirm-wipe
@@ -165,13 +166,45 @@ Gözetimsiz koşar: cevap dosyasını üretir, domain'i tanımlar, Windows'u kur
 virtio sürücülerini ve qemu-guest-agent'ı yerleştirir. Bu makinede ölçüldü —
 kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, elle adım yok.
 
+**Misafirin RAM'i ve işlemcisi burada verilir: `--memory` (MiB) ve `--vcpu`.**
+İkisi de öntanımlı (8192 / 8), yani yazmasanız da tur koşar — ama örnekte
+bilerek duruyorlar, çünkü seçilecek değer makineye göre değişir ve **kabul
+edilen aralığı araç söyler**: `vfioctl doctor` alt ve üst sınırı basar,
+`guest build` kullandığı değeri aynı tavanın yanında basar. Aralığın nasıl
+hesaplandığı, neden bellekte **red** ve işlemcide **uyarı** olduğu ve neden
+araç sizin yerinize bir sayı önermediği → aşağıdaki **"Boyut bayraklarının
+sınırı var"** başlığı. *(Bağ değil başlık adı verildi bilerek: bu belgedeki
+Türkçe başlıkların çapa adını hangi forge'un nasıl ürettiği ölçülmedi, ve
+çözünmeyen bir bağ tam da açtığı teşhis yolunu kapatır.)*
+
 > **⚠ Kip 2 diski baştan bölümlüyor.** Komut diski **model + seri** ile yazar ve
 > `EVET` yazmanızı bekler; `--confirm-wipe` o soruyu geçer. Terminal yoksa tur
 > **reddedilir** — sorulacak kimse olmaması onay değildir.
 
-Sık kullanılan diğer bayraklar: `--memory` (MiB, öntanımlı 8192), `--vcpu` (8),
+Sık kullanılan diğer bayraklar: `--size` (qcow2 boyu, öntanımlı 64G),
 `--locale` (`tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
-temizle). Tamamı için `vfioctl guest build --help`.
+temizle), `--setup` (tur bitince misafir betiklerini de sürer — adım 8'i aynı
+komuta katar). Tamamı için `vfioctl guest build --help`.
+
+**Gözetimsiz koşarken sorulan her soru için ayrı bir bayrak var, ve bu bilerek
+böyle** — bir soru için yazılan onay başka bir soruyu cevaplamasın diye. Terminal
+yoksa ilgili bayrak verilmedikçe komut **reddeder**; sorulacak kimse olmaması
+onay sayılmaz.
+
+| Soru | Soran komut | Geçen bayrak |
+|---|---|---|
+| bu fiziksel disk baştan bölümlensin mi | `build --system-nvme` | `--confirm-wipe` |
+| sistemi fiziksel diskte olan domain'in tanımı kaldırılsın mı | `clean`, `build --force` | `--confirm-undefine` |
+| domain hâlâ cevap dosyası ISO'su taşıyor, ikinci disk takılsın mı | `nvme --attach` | `--confirm-unattended` |
+| kart devri düz VT yerine masaüstünden koşsun mu | `setup`, `selftest` | `--yes` |
+| BitLocker/PCR7 uyarısı okundu mu | `secureboot` | `--yes` |
+
+**`build`'in `--yes`'i yok, ve bu bilerek** — düz VT sorusu yalnız domain
+gerçekten bir PCI işlevi **istediğinde** sorulur, `build`'in ürettiği domain ise
+kartsızdır (kartı sonradan `passthrough` ekler). Yani `build --setup` o kapıya
+hiç varmaz. Bayrak eklenmemesinin ikinci sebebi çakışma: `build`'in kendi
+onayları `--confirm-wipe` ve `--confirm-undefine` diye ayrı ayrı adlandırıldı,
+çünkü tek bir `--yes` bir soru için yazılıp **başka bir soruyu** cevaplardı.
 
 **Secure Boot: `--secure-boot` (öntanımlı kapalı).** Şablon baştan beri Secure
 Boot **yetenekli** bir firmware tanımlıyor — Windows 11'in donanım denetimini
@@ -215,7 +248,7 @@ SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable a�
 > `BitLocker`). `blkid -p` yetkisiz koşarsa açıkça reddeder (rc=2), yani
 > sessizce yanlış cevap vermez.
 
-**Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil.**
+#### Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil
 Ayrımın sebebi mekanizma:
 
 - **Bellek paylaşılmaz.** Misafire verdiğiniz host'ta yoktur — bu makinede
