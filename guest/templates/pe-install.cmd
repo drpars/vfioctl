@@ -68,8 +68,8 @@ echo IMAGE_FILE=%IMAGE_FILE%>> "%LOG%"
 echo XML_FILE=%XML_FILE%>> "%LOG%"
 echo VIRTIO=%VIRTIO%>> "%LOG%"
 
-if not defined IMAGE_FILE call :fail "install.wim / install.esd bulunamadi"
-if not defined XML_FILE call :fail "autounattend.xml bulunamadi"
+if not defined IMAGE_FILE (set "ERR=install.wim / install.esd bulunamadi" & goto :fail)
+if not defined XML_FILE (set "ERR=autounattend.xml bulunamadi" & goto :fail)
 
 rem --- 2. drivers, so diskpart can see a virtio disk ---------------------------
 rem The answer file's PnpCustomizationsWinPE component may already have loaded
@@ -100,22 +100,22 @@ rem guest so DISK 0 is the guest's virtio/nvme system disk, never the host's.
 	echo ASSIGN LETTER=W
 )
 echo --- diskpart>> "%LOG%"
-diskpart.exe /s X:\diskpart.txt >> "%LOG%" 2>&1 || call :fail "diskpart hata verdi"
+diskpart.exe /s X:\diskpart.txt >> "%LOG%" 2>&1 || (set "ERR=diskpart hata verdi" & goto :fail)
 
 rem --- 4. apply the image -----------------------------------------------------
 rem /Name and not /Index: this ISO carries six editions and the index order is
 rem not the widely repeated one -- picking by index installs the wrong edition.
 echo --- apply>> "%LOG%"
-dism.exe /Apply-Image /ImageFile:"%IMAGE_FILE%" /Name:"@@IMAGENAME@@" /ApplyDir:W:\ >> "%LOG%" 2>&1 || call :fail "dism /Apply-Image hata verdi"
+dism.exe /Apply-Image /ImageFile:"%IMAGE_FILE%" /Name:"@@IMAGENAME@@" /ApplyDir:W:\ >> "%LOG%" 2>&1 || (set "ERR=dism /Apply-Image hata verdi" & goto :fail)
 
 rem --- 5. boot files ----------------------------------------------------------
 echo --- bcdboot>> "%LOG%"
-bcdboot.exe W:\Windows /s S: /f UEFI >> "%LOG%" 2>&1 || call :fail "bcdboot hata verdi"
+bcdboot.exe W:\Windows /s S: /f UEFI >> "%LOG%" 2>&1 || (set "ERR=bcdboot hata verdi" & goto :fail)
 
 rem --- 6. the answer file, or nothing after windowsPE runs ---------------------
 echo --- unattend>> "%LOG%"
 mkdir W:\Windows\Panther 2>nul
-copy /y "%XML_FILE%" W:\Windows\Panther\unattend.xml >> "%LOG%" 2>&1 || call :fail "cevap dosyasi kopyalanamadi"
+copy /y "%XML_FILE%" W:\Windows\Panther\unattend.xml >> "%LOG%" 2>&1 || (set "ERR=cevap dosyasi kopyalanamadi" & goto :fail)
 
 rem --- 7. drivers into the installed image ------------------------------------
 rem Setup used to do this via PnpCustomizationsWinPE; the installed OS needs
@@ -147,12 +147,19 @@ rem --- 10. reboot; this is what stops setup.exe from installing again ---------
 wpeutil.exe reboot
 goto :eof
 
+rem REACHED BY `goto`, NEVER BY `call`, AND THE DIFFERENCE IS THE WHOLE POINT.
+rem `call :fail` + `exit /b` RETURNS to the line after the call and the script
+rem carries on -- straight through to step 10, which reboots into a disk that
+rem was never finished. So a failure would look exactly like a guest that never
+rem installed, with no message left on screen. Every call site therefore sets
+rem ERR and jumps here; `exit /b 1` at the end of the file ends the script and
+rem hands the non-zero code back to setup.exe's RunSynchronous, which stops.
 :fail
-echo FAIL: %~1>> "%LOG%"
+echo FAIL: %ERR%>> "%LOG%"
 mkdir W:\Windows\Setup\Scripts 2>nul
 copy /y "%LOG%" W:\Windows\Setup\Scripts\vfioctl-pe.log >nul 2>&1
 echo:
-echo:*** vfioctl pe-install BASARISIZ: %~1 ***
+echo:*** vfioctl pe-install BASARISIZ: %ERR% ***
 echo:
 rem No reboot: leave the screen up so the host's screenshot shows the reason.
 exit /b 1
