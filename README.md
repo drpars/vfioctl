@@ -165,28 +165,15 @@ vfioctl guest --name win11-nvme build \
 
 Gözetimsiz koşar: cevap dosyasını üretir, domain'i tanımlar, Windows'u kurar,
 virtio sürücülerini ve qemu-guest-agent'ı yerleştirir. Bu makinede ölçüldü —
-kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, kip 2 + Secure Boot + host SMBIOS
-**8 dk 34 sn** (2026-09-02), elle adım yok.
+kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, kip 2 + dört bayrak **6 dk 49 sn**
+(2026-09-03), elle adım yok.
 
-**Misafirin RAM'i ve işlemcisi burada verilir: `--memory` (MiB) ve `--vcpu`.**
-İkisi de öntanımlı (8192 / 8), yani yazmasanız da tur koşar — ama örnekte
-bilerek duruyorlar, çünkü seçilecek değer makineye göre değişir ve **kabul
-edilen aralığı araç söyler**: `vfioctl doctor` alt ve üst sınırı basar,
-`guest build` kullandığı değeri aynı tavanın yanında basar. Aralığın nasıl
-hesaplandığı, neden bellekte **red** ve işlemcide **uyarı** olduğu ve neden
-araç sizin yerinize bir sayı önermediği → aşağıdaki **"Boyut bayraklarının
-sınırı var"** başlığı. *(Bağ değil başlık adı verildi bilerek: bu belgedeki
-Türkçe başlıkların çapa adını hangi forge'un nasıl ürettiği ölçülmedi, ve
-çözünmeyen bir bağ tam da açtığı teşhis yolunu kapatır.)*
+Bayrakların tamamı aşağıda; **hiçbiri zorunlu değil**, örnekteki `--memory` /
+`--vcpu` de öntanımlı değerleridir.
 
 > **⚠ Kip 2 diski baştan bölümlüyor.** Komut diski **model + seri** ile yazar ve
 > `EVET` yazmanızı bekler; `--confirm-wipe` o soruyu geçer. Terminal yoksa tur
 > **reddedilir** — sorulacak kimse olmaması onay değildir.
-
-Sık kullanılan diğer bayraklar: `--size` (qcow2 boyu, öntanımlı 64G),
-`--locale` (`tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
-temizle), `--setup` (tur bitince misafir betiklerini de sürer — adım 8'i aynı
-komuta katar). Tamamı için `vfioctl guest build --help`.
 
 **Gözetimsiz koşarken sorulan her soru için ayrı bir bayrak var, ve bu bilerek
 böyle** — bir soru için yazılan onay başka bir soruyu cevaplamasın diye. Terminal
@@ -201,75 +188,48 @@ onay sayılmaz.
 | kart devri düz VT yerine masaüstünden koşsun mu | `setup`, `selftest` | `--yes` |
 | BitLocker/PCR7 uyarısı okundu mu | `secureboot` | `--yes` |
 
-**`build`'in `--yes`'i yok, ve bu bilerek** — düz VT sorusu yalnız domain
-gerçekten bir PCI işlevi **istediğinde** sorulur, `build`'in ürettiği domain ise
-kartsızdır (kartı sonradan `passthrough` ekler). Yani `build --setup` o kapıya
-hiç varmaz. Bayrak eklenmemesinin ikinci sebebi çakışma: `build`'in kendi
-onayları `--confirm-wipe` ve `--confirm-undefine` diye ayrı ayrı adlandırıldı,
-çünkü tek bir `--yes` bir soru için yazılıp **başka bir soruyu** cevaplardı.
+**`build`'in `--yes`'i yok, ve bu bilerek** — onayları `--confirm-wipe` ve
+`--confirm-undefine` diye ayrı ayrı adlandırıldı, çünkü tek bir `--yes` bir soru
+için yazılıp **başka bir soruyu** cevaplardı.
+→ [TASARIM.md](docs/TASARIM.md), `build` bölümü.
 
-**Secure Boot: `--secure-boot` (öntanımlı kapalı).** Şablon baştan beri Secure
-Boot **yetenekli** bir firmware tanımlıyor — Windows 11'in donanım denetimini
-bypass'sız geçmesinin sebebi o —, ama "yetenekli" ile "anahtarlar kurulu" ayrı
-cümleler. Bayrak, domain tanımlandıktan **sonra** ve misafir ilk kez
-başlatılmadan **önce** Microsoft anahtarlarını varstore'a yazar; libvirt'in o
-dosyayı ancak ilk başlatmada üretmesi tam olarak bu pencereyi bırakıyor.
-`virt-firmware` paketini ister (`extra`, AUR değil); yoksa tur **başında
-reddedilir**, sessizce atlanmaz.
-
-```sh
-vfioctl guest --name win11-nvme --disk ~/.images/win11-nvme.qcow2 build \
-  --secure-boot --size 64G --win-iso ~/İndirilenler/win11.iso \
-  --user pars --password-file ~/.images/win11-nvme.pass
-```
-
-Var olan bir domain için ayrı komut: `vfioctl guest --name <ad> secureboot`
-(misafir kapalı olmalı; varstore'un yedeğini alır, boot girdilerini korur).
-Durum `guest status`'ün **SB** satırında, **iki okuma yan yana** — varstore'da
-ne var, ve araç ne kurduğunu kaydetmiş:
+**Secure Boot: `--secure-boot`** (öntanımlı kapalı). Domain tanımlandıktan
+**sonra**, misafir ilk kez başlatılmadan **önce** Microsoft anahtarlarını
+varstore'a yazar. `virt-firmware` (`extra`) ister; yoksa tur **başında
+reddedilir**, sessizce atlanmaz. Var olan bir domain için ayrı komut:
+`vfioctl guest --name <ad> secureboot` (misafir kapalı olmalı; varstore'un
+yedeğini alır, boot girdilerini korur). Durum `guest status`'ün **SB**
+satırında:
 
 ```
 SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable açık
 ```
 
-> **⚠ Neden iki okuma.** Domain XML'i Secure Boot durumunu **söylemez**:
-> `enrolled-keys='no'` satırı anahtarlı misafirde de anahtarsızda da aynıdır,
-> çünkü o satır libvirt'in dosyayı *nasıl üreteceğini* anlatır, içinde ne
-> olduğunu değil. NVRAM silinirse (`guest clean`, `build --force`,
-> `virsh undefine --nvram`) misafir bir sonraki açılışta boş şablondan doğar ve
-> Secure Boot **sessizce** kapanır: hata yok, çıkış kodu 0, misafir açılıyor.
-> `status` bunu ancak kaydı varstore ile karşılaştırarak görebiliyor, ve
-> gördüğünde **ÇELİŞKİ** diye basıyor. Tanımı yeniden yazan `eject` ve
-> `passthrough` varstore'a **dokunmuyor** (ölçüldü 2026-09-02: dosyanın
-> sha256'sı ikisinden önce ve sonra aynı, SB satırı çelişkisiz); dosyayı
-> değiştiren şey misafirin kendi açılış/kapanışıdır.
+> **⚠ NVRAM silinirse Secure Boot sessizce kapanır** — `guest clean`,
+> `build --force`, `virsh undefine --nvram`. Hata yok, çıkış kodu 0, misafir
+> açılıyor; XML de söylemez. Gördüğünüz tek yer `status`'ün **ÇELİŞKİ**
+> satırıdır. Neden ikinci bir sinyal tutulduğu, kancanın neden tam o pencerede
+> olduğu ve sondanın kapsamı → [TASARIM.md](docs/TASARIM.md), `--secure-boot`
+> bölümü.
 
 > **⚠ BitLocker.** Secure Boot durumu değişince PCR7 değişir; disk BitLocker'lı
 > ise Windows açılışta kurtarma anahtarı isteyebilir ve anahtar elde değilse
 > misafir açılmaz. `--adopt` turu ve `secureboot` komutu bunu uyarır. Diske
 > **root sondasıyla** bakın: `sudo blkid -p <bölüm>`. Yetkisiz düz `blkid`
-> diski sondalamaz, `/run/blkid/blkid.tab` önbelleğini okur ve `rc=0` ile eski
-> bir cevap verebilir — bir kez verdi (aynı bölüm, aynı dakika: `ntfs` ↔
-> `BitLocker`). `blkid -p` yetkisiz koşarsa açıkça reddeder (rc=2), yani
-> sessizce yanlış cevap vermez.
+> diski sondalamaz, önbellekten `rc=0` ile eski bir cevap verebilir — bir kez
+> verdi (aynı bölüm, aynı dakika: `ntfs` ↔ `BitLocker`).
 
-**Host kimliği (SMBIOS): `--host-smbios` (öntanımlı kapalı).** Misafir
-öntanımlı olarak QEMU'nun kendi tablolarını görür — üretici `QEMU`, ürün
-`Standard PC (Q35 + ICH9, 2009)`, BIOS `unknown` — ve öyle kurulan bir Windows
-bu makinenin dijital lisansıyla **etkinleşmez**, anahtar satın alınmasını ister
-(ölçüldü: `LicenseStatus=5`). Bayrak, host'un type 0 (BIOS) ve type 1 (sistem:
-üretici, ürün, aile, **seri, UUID**) tablolarını `/sys/class/dmi/id`'den okuyup
-domain'in `<qemu:commandline>` bloğuna `-smbios` argümanı olarak yazar; misafir
-kendini bu dizüstü olarak görür ve Windows lisansı bulur. Seri ve UUID'yi yalnız
-root okuyabildiği için tur **başında** tek bir `sudo cat` sorar; okunamazsa tur
-reddedilir — onlarsız yazılan tablo doğru görünür ve hiçbir şeyi
-etkinleştirmez. Değerler yalnız libvirt'in tanımına gider; hiçbir günlüğe,
-ekran çıktısına (maskeli basılır) ya da bu depoya girmez.
+**Host kimliği (SMBIOS): `--host-smbios`** (öntanımlı kapalı). Misafir
+öntanımlı olarak QEMU'nun tablolarını görür ve öyle kurulan bir Windows bu
+makinenin dijital lisansıyla **etkinleşmez** (ölçüldü: `LicenseStatus=5`).
+Bayrak, host'un type 0 ve type 1 tablolarını `/sys/class/dmi/id`'den okuyup
+domain'e yazar; misafir kendini bu dizüstü olarak görür ve lisansı bulur.
+**Seri ve UUID root ister:** tur başında tek bir `sudo cat`, okunamazsa tur
+reddedilir. Değerler yalnız libvirt'in tanımına gider — hiçbir günlüğe, ekran
+çıktısına (maskeli basılır) ya da bu depoya girmez.
 
-**Yapmadıkları, bilerek:** hypervisor CPUID biti, KVM imzası, Hyper-V
-`vendor_id` ve ACPI OEM kimlikleri olduğu gibi kalır — CPU'ya soran her şeye
-misafir hâlâ "sanal" der. Bu bayrak lisans sorusunu cevaplar, gizlenme sorusunu
-değil.
+**Lisans sorusunu cevaplar, gizlenme sorusunu değil:** hypervisor CPUID biti,
+KVM imzası, Hyper-V `vendor_id` ve ACPI OEM kimlikleri olduğu gibi kalır.
 
 Var olan bir domain için: `vfioctl guest --name <ad> smbios` (misafir kapalı
 olmalı; `--off` kaldırır, misafir QEMU'nun tablolarına döner). Durum `guest
@@ -282,74 +242,20 @@ SMBIOS : ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM | BIOS G513RM.327 | seri 
          lisans : etkin (LicenseStatus=1: etkin; Windows(R), Professional edition)
 ```
 
-> **⚠ Lisans host'un *doğru* tablolarına değil, etkinleşen misafirin
-> *sunduğu* dizelere bağlıdır — ve araç bu yüzden "sadık" değil "etkinleşen"
-> biçimi yazar.** Ölçüldü (2026-09-01, `win11-test`, aynı boot dizisi, tek
-> değişken iki dize): virgülü QEMU'nun kaçışıyla (`,,`) koruyan ve type 1'e
-> `version=1.0` ekleyen biçimde misafir host tablolarını **birebir gördü**,
-> `slmgr /ato` yine de `0x803F7001` (*ürün anahtarı bulunamadı*) dedi; 2024'ün
-> elle yazılmış satırının biçiminde (virgül **atılmış**, type 1 yalnız
-> manufacturer/product/serial/uuid/family) aynı misafir **anında etkinleşti**.
-> Dijital lisans Microsoft tarafında, 2024 misafirinin gösterdiği dizelerden
-> hesaplanan donanım hash'iyle duruyor. O yüzden araç virgülü kaçırmaz, **atar**;
-> alanları o sırayla yazar; ve dize turdan tura bayt bayt aynı kalır — kayan
-> dize, giden lisanstır. İki farktan hangisinin hash'i taşıdığı **ayrılmadı**:
-> etkinleşen biçimin kaydı sunucuya girdikten sonra yakın bir varyantın
-> etkinleşmesi toleransı ölçer, değişkeni değil. Misafir tabloları ancak
-> **yeniden başlatınca** görür — `smbios` tanıma yazar, koşan misafire değil.
+> **⚠ Dize değişirse lisans gider.** Araç host'un tablolarını "sadık" değil
+> **etkinleşen** biçimde yazar (virgül atılmış, alanlar sabit sırada) ve turdan
+> tura bayt bayt aynı tutar; dijital lisans Microsoft tarafında bu dizelerin
+> hash'iyle duruyor. Misafir tabloları ancak **yeniden başlatınca** görür —
+> `smbios` tanıma yazar, koşan misafire değil. Ölçüm (iki biçim, tek değişken),
+> neden `<qemu:commandline>` ve neden libvirt'in `<sysinfo>`'su değil
+> → [TASARIM.md](docs/TASARIM.md), `--host-smbios` bölümü.
 
-> **⚠ Neden libvirt'in `<sysinfo>`'su değil.** `<sysinfo>` bir `uuid` girdisi
-> taşıyorsa domain'in kendi `<uuid>`'siyle eşit olmak zorunda (*UUID mismatch
-> between <uuid> and <sysinfo>*, libvirt 12.7.0); domain UUID'sini host'unkine
-> çevirmek libvirt için yeni bir domain demek, ve TPM durumu eski UUID'yle
-> dizinli. `-smbios type=1,uuid=` komut satırında libvirt'in `-uuid`'sinden
-> **sonra** gelir ve QEMU'da sonraki kazanır (ölçüldü, QEMU 11.1.1) — domain
-> kendi UUID'sini tutar, misafir host'unkini görür.
+#### Boyut ve diğer bayraklar
 
-**İki bayrak birlikte, kip 2'de — bu makinede koşulan tam tur (2026-09-02):**
-
-```sh
-vfioctl guest --name win11-nvme build \
-  --system-nvme 0000:02:00.0 --secure-boot --host-smbios \
-  --win-iso ~/İndirilenler/win11.iso \
-  --user pars --password-file ~/.images/win11-nvme.pass \
-  --confirm-wipe
-```
-
-Turun içindeki sıra sabit: `sudo cat` (seri + UUID) → diskin geri okuması →
-tanım → SMBIOS geri okuması → anahtar kurulumu → ilk başlatma. `sudo` sorusu
-turun ilk saniyelerinde gelir ve cevaplanmadan hiçbir şey yazılmaz. Ölçüldü:
-**8 dk 34 sn**, ajan 6 dk 56 sn'de; kurulu misafir zorlayıcı Secure Boot
-altında açıldı (`Confirm-SecureBootUEFI` **True**) ve **soğuk açılışta** da
-lisanslı kaldı (`LicenseStatus=1`).
-
-#### Boyut bayraklarının sınırı var, ve bellek ile işlemcininki aynı sınır değil
-Ayrımın sebebi mekanizma:
-
-- **Bellek paylaşılmaz.** Misafire verdiğiniz host'ta yoktur — bu makinede
-  ölçüldü: 8192 MiB'lik misafir koşarken QEMU'nun RSS'i 8.581.876 kB, ve host'un
-  kendi kullanımı 3458 MiB'den 12.244 MiB'ye çıkıyor (yani host misafir altında
-  kendisi için ~4052 MiB istiyor). Devredilen bir cihaz varken misafirin payı
-  ayrıca **sabitlenir** (pin) — takas bu tabloya hiç girmez. O yüzden
-  `--memory`'nin **gerçek bir tavanı** var: makinenin RAM'i eksi host'a ayrılan
-  pay, ve üstü **reddedilir**.
-- **İşlemci paylaşılır.** Misafire 16 vCPU vermek host'tan 16 çekirdek almaz,
-  zamanlayıcıyı aşırı bindirir: yavaşlatır, aç bırakmaz. O yüzden `--vcpu`'nun
-  üst sınırı **red değil uyarı**.
-
-`--memory`'nin tabanı **4096 MiB** (şablon Windows 11 kuruyor, o sürümün
-yayınlanmış tabanı bu) ve her makinede aynı; tavanı **ölçülerek** bulunur, çünkü
-aynı modelin ikinci makinesinde başka olur. `--vcpu` **çift ve en az 2** olmalı:
-şablonun topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda
-`<vcpu>` ile topoloji birbirini tutmaz — ve libvirt'in şeması bu uyuşmazlığı
-**geçirdiği için** denetim burada.
-
-**Hangi değeri seçeceğinizi araç önermez, ve bu bilerek böyle.** Ölçebildiği şey
-makinenin **kapasitesi**; ölçemediği şey, kabul edilen aralığın **neresinde**
-duracağınız — misafirin de host'un da iş yükü kurulum anında yok. Buraya
-yazılacak bir "ideal" sayı ölçüm değil tahmin olurdu, ve araca yazılan tahmin
-bir daha sorgulanmaz. Aracın yaptığı, **koşamayacak olanı reddedip** kalanı
-kararın verildiği yere koymak:
+`--memory` (MiB) ve `--vcpu` misafirin boyunu verir; ikisi de öntanımlı
+(**8192 / 8**), yani yazmasanız da tur koşar. Kabul edilen aralığı **araç
+söyler** — `doctor` alt ve üst sınırı basar, `guest build` kullandığı değeri
+aynı tavanın yanında:
 
 ```
 $ vfioctl doctor
@@ -358,63 +264,31 @@ Kapasite : 27807 MiB RAM · 16 işlemci
                      --vcpu 2–16 (çift) — işlemci paylaşılır, üstü kabul edilir ama uyarır
 ```
 
-**Burada yazan aralık, `guest build`'in kabul ettiği aralığın tam kendisidir** —
-arada "kabul ama uyarı" bandı yoktur (sınandı: 23711 kabul, 23712 ret). `guest
-build` de kullandığı değeri aynı tavanın yanında basar:
+Bellekte üst sınır **red**, işlemcide **uyarı** — ayrımın sebebi ve ölçümü,
+tavanın nereden geldiği, ve aracın neden sizin yerinize bir sayı önermediği
+→ [TASARIM.md](docs/TASARIM.md), `--memory` ve `--vcpu` bölümü.
 
-```
-boyut: 8192 MiB RAM (üst sınır 23711; host'a 19615 MiB kalıyor) · 8 / 16 işlemci
-```
+Diğerleri: `--size` (qcow2 boyu, öntanımlı 64G, yalnız kip 1), `--locale`
+(öntanımlı `tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
+temizle), `--setup` (tur bitince adım 8'i de koş), `--adopt` (kurulu bir diski
+sahiplen — kurmaz). Tamamı için `vfioctl guest build --help`.
 
-İkisi de aynı ölçümü **canlı** okur; saklanan ikinci bir kopya yoktur. Host'a
-ayrılan payın kendisi (4096 MiB) yukarıdaki ölçüme çapalıdır, ama **tek bir
-çalışma noktasından** alınmıştır: bu masaüstü, tek misafir, tek an. Daha ağır
-bir host oturumu daha fazlasını ister.
+#### Misafiri arındırmak: `--debloat` ve `--disable-defender`
 
-#### Misafiri kurulum anında arındırmak: `--debloat` (öntanımlı kapalı)
+İkisi de öntanımlı kapalı, ve **ayrı bayraklar çünkü ayrı anlara yazıyorlar**.
 
-Verilince kurulumun **specialize** aşamasında bir betik koşar: 47 önyüklü
+**`--debloat` specialize'da koşar** — çalışan Windows'un içinden: 47 önyüklü
 uygulamayı kaldırır, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz
-şifrelemesini engeller (`PreventDeviceEncryption`) ve Windows Update'in özellik
-güncellemelerini erteler. Seçiciler ve tweak komutları
-`cschneegans/unattend-generator`'dan **okundu**, telemetri anahtarları Microsoft
-Learn'den doğrulandı. DISM işlemleri yüzünden kurulum birkaç dakika uzar.
+şifrelemesini engeller (`PreventDeviceEncryption`), özellik güncellemelerini
+erteler. Her adım misafirde
+`C:\Users\Public\vfioctl-debloat.jsonl`'e yazılır ve **her registry yazması geri
+okunur**; tur sonunda özetlenir, sonradan `vfioctl guest --name <ad> debloat`
+yeniden okur.
 
-```sh
-vfioctl guest --name win11-test build --debloat \
-  --win-iso ~/İndirilenler/win11.iso \
-  --user pars --password-file ~/.images/win11-test.pass
-```
-
-**İş iddia değil ölçümdür:** betik her adımı `C:\Users\Public\vfioctl-debloat.jsonl`'e
-JSON satırı olarak yazar (her registry yazması **geri okunur**), ve tur sonunda
-`report_debloat` bunu ajanla okuyup özetler; sonradan `vfioctl guest --name <ad>
-debloat` yeniden okur. `win11-test`'te ölçüldü (2026-09-02): 29 uygulama
-kaldırıldı, 22'si zaten bu 25H2 imajında yoktu, 63 registry yazmasının 63'ü
-doğrulandı.
-
-> **⚠ Defender'ı tek başına `--debloat` kapatamaz — kapatan bayrak
-> `--disable-defender` (aşağıda).** `--debloat` çalışan Windows'un içinden
-> yazar; Defender açıkken **Tamper Protection** o yazmayı reddeder (ölçüldü
-> 2026-09-02: rc=1, `WinDefend Start` 2'de kaldı). SmartScreen ve SAC (Defender
-> servisi değiller) yine kapanır. Tepsiyi gizleyip bildirimleri susturan
-> anahtarlar yalnız Defender **gerçekten kapalıysa** yazılır — açık ama sessiz
-> bir Defender en kötü durumdur.
-
-#### Defender'ı gerçekten kapatmak: `--disable-defender` (öntanımlı kapalı)
-
-Bu bayrak bir aşamayı değil **kurucuyu** değiştirir, ve tek sebebi şu: Defender
-çalışan bir Windows'un içinden kapatılamaz. Kapatılabildiği tek an, uygulanmış
-imaj henüz **offline** iken — ne çalışan bir OS, ne Tamper Protection. Windows
-Setup o anı hiç vermez: kendi windowsPE `RunSynchronous`'u imaj uygulanmadan
-**önce** koşar (ölçüldü: `setupact.log`, exit 0, hiçbir birimde kovan yok). O
-yüzden bayrak verilince cevap dosyasının `<DiskConfiguration>` + `<ImageInstall>`
-bloğu **çıkar** ve yerine `pe-install.cmd` geçer: bölümlemeyi (GPT: 260 MB ESP +
-16 MB MSR + OS), `dism /Apply-Image`'i, `bcdboot`'u ve cevap dosyasını
-`Panther`'a kopyalamayı vfioctl kendisi yapar, sonra **offline kovanda** altı
-Defender servisini `Start=4`'e çeker ve `wpeutil reboot` ile setup.exe'yi
-durdurur. `cschneegans/unattend-generator` da tam olarak böyle yapıyor —
-Defender seçeneği yalnız o modda açılıyor (`Main.cs:443`).
+**`--disable-defender` kurucuyu değiştirir** — imajı Windows Setup değil vfioctl
+uygular (WinPE'de `diskpart` + `dism /Apply-Image` + `bcdboot`), sonra Defender'ı
+**offline kovanda** kapatır. Sebebi tek cümle: Defender çalışan bir Windows'un
+içinden kapatılamaz, ve Setup imajın offline olduğu anı hiç vermez.
 
 ```sh
 vfioctl guest --name win11-test build --debloat --disable-defender \
@@ -422,24 +296,48 @@ vfioctl guest --name win11-test build --debloat --disable-defender \
   --user pars --password-file ~/.images/win11-test.pass
 ```
 
-**Tur sonunda `report_pe_install` iddiayı değil kanıtı basar:** WinPE günlüğü
-hedefe kopyalanır (`C:\Windows\Setup\Scripts\vfioctl-pe.log`) ve **açılmış**
-sistemdeki `WinDefend` servisi ayrıca okunur — "kapalı" ancak ikisi birden
-söylüyorsa yazılır. `win11-test`'te uçtan uca ölçüldü (2026-09-03, 6 dk 45 sn,
-rc=0): offline kovanda altı servisin altısı `0x4`, açılışta `WinDefend Start=0x4`
-servis Stopped/Disabled, `IsTamperProtected=False`, `MsMpEng` süreç sayısı **0**.
-Aynı turda `--debloat`'ın specialize kolu da geçti (Defender zaten kapalı olduğu
-için Tamper Protection ayakta değildi) ve tepsi/bildirim anahtarları yazıldı.
+> **⚠ `--debloat` tek başına Defender'ı kapatamaz.** Çalışan Windows'un içinden
+> yazar, ve **Tamper Protection** o yazmayı reddeder (ölçüldü: rc=1,
+> `WinDefend Start` 2'de kaldı). SmartScreen ve SAC — Defender servisi
+> değiller — yine kapanır. Tepsiyi gizleyip bildirimleri susturan anahtarlar
+> yalnız Defender **gerçekten kapalıysa** yazılır: açık ama sessiz bir Defender
+> en kötü durumdur.
 
-> **⚠ Bu bayrağın etki alanı `--debloat`'tan büyüktür.** İmajı Setup değil bu
-> araç uygular; bir hata kurulumu yarıda bırakır. `pe-install.cmd`'nin her adımı
-> denetlenir ve hata **durdurur** — ekran açık kalır, günlük hedefe kopyalanır,
-> reboot edilmez. Yani turun yeniden başlaması tek başına "adımlar geçti"
-> demektir. **Ölçülmemiş iki kol:** Secure Boot ile birlikte, ve kip 2
-> (`--system-nvme`) — orada `diskpart` fiziksel NVMe'yi hedefler.
+> **⚠ `--disable-defender`'ın etki alanı büyüktür** — imajı bu araç uyguluyor,
+> ve bir hata kurulumu yarıda bırakır. `pe-install.cmd`'nin her adımı denetlenir
+> ve hata **durdurur**: ekran açık kalır, günlük hedefe kopyalanır, reboot
+> edilmez. Yani turun yeniden başlaması tek başına *"adımlar geçti"* demektir.
 
-`--debloat`, `--disable-defender`, `--secure-boot` ve `--host-smbios` birlikte
-verilebilir; günlük misafiri kurarken dördü aynı turda koşar.
+Tur sonunda kanıt **iki bağımsız kanaldan** basılır: WinPE günlüğü ve **açılmış**
+sistemdeki `WinDefend` servisi — "kapalı" ancak ikisi birden söylüyorsa yazılır.
+Üç kolun üçü de bu makinede ölçüldü (kip 1 SB'siz, kip 1 SB'li, kip 2 dört
+bayrak birlikte); mekanizma, ölçümler ve süre karşılaştırması
+→ [TASARIM.md](docs/TASARIM.md), `--debloat` ve `--disable-defender` bölümü.
+
+#### Dördü birlikte — bu makinede koşulan tam tur (2026-09-03)
+
+Günlük misafiri kurarken dört bayrak aynı turda koşar:
+
+```sh
+vfioctl guest --name win11-nvme build \
+  --system-nvme 0000:02:00.0 \
+  --secure-boot --host-smbios --debloat --disable-defender \
+  --win-iso ~/İndirilenler/win11.iso \
+  --user pars --password-file ~/.images/win11-nvme.pass \
+  --confirm-wipe
+```
+
+Turun içindeki sıra sabit: `sudo cat` (seri + UUID) → diskin geri okuması →
+tanım → SMBIOS geri okuması → anahtar kurulumu → ilk başlatma. **`sudo` sorusu
+turun ilk saniyelerinde gelir**, grafik onay penceresi 60 sn sonra dolar, ve
+cevaplanmadan hiçbir şey yazılmaz — makinenin başında değilseniz tur orada
+durur ve **disk el değmeden kalır**.
+
+Ölçüldü: **6 dk 49 sn** rc=0, ajan 4 dk 38 sn'de; misafir zorlayıcı Secure Boot
+altında açıldı, **ilk açılışta lisanslı** (`LicenseStatus=1`), Defender iki
+bağımsız kanalda da kapalı. Bayraksız aynı tur 8 dk 34 sn sürüyordu — dördü
+birlikte **kısaltıyor**, çünkü `--disable-defender`'ın `dism /Apply-Image` yolu
+Setup'ın kendi imaj uygulamasından hızlı.
 
 ### 5. Kurulum ortamını çıkar
 
@@ -715,19 +613,10 @@ mekanizma, elenen beş açıklama ve teşhis sırası →
 
 ## Yol haritası
 
-| Faz | İçerik |
-|---|---|
-| 0 | taşınma + iskelet ✅ |
-| 1 | kapı: donanım profili biçimi, `doctor`, seans yarısının ölçümü ✅ |
-| 2 | host kurulumu: devir hook'u, udev kuralları, Looking Glass host yarısı ✅ |
-| 3 | misafir inşası + misafir betiklerini süren kod ✅ |
-| 4 | envanter ✅, oturuma bağlı USB devri ✅, disk devri ✅ |
-
-Dört fazın dördü de kapandı. Faz 4'ün iki yarısı birbirinin küçük kardeşi değil,
-ayrı iki mekanizma: **USB devri** koşan misafire ödünç verir ve hiçbir yere
-yazmaz; **disk devri** kalıcı tanıma aittir ve sert korumanın muhatabı odur.
-Sistem diskini fiziksel NVMe yapan kurulum kipi ve onun geri yönü (`--adopt`)
-2026-08-19'da uçtan uca ölçüldü.
+Fazlar kapandıktan sonra `guest build`'e dört bayrak girdi (`--secure-boot`,
+`--host-smbios`, `--debloat`, `--disable-defender`); dördü de bu makinede uçtan
+uca ölçüldü. Faz tablosu, neyin ne zaman kapandığı ve açık kalanlar
+→ [docs/YOL-HARITASI.md](docs/YOL-HARITASI.md).
 
 ## Sırlar
 

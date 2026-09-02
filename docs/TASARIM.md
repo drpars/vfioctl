@@ -381,8 +381,17 @@ seri** ile yazar ve `EVET` yazılmasını bekler; `--confirm-wipe` ile geçilir,
 onay değildir).
 
 Bayrak bilerek `--yes` değil: `setup`'ın `--yes`'i *"kartı masaüstünün içinden
-devret"* demek ve `build --setup` aynı yolu sürüyor — tek bayrak iki onayı
-taşırdı, ve **yazılmadığı hâlde verilen** onay, kimsenin fark etmediği onaydır.
+devret"* demek ve `build --setup` aynı yolu sürüyor — `confirm_plain_vt` onu
+**aynı namespace'ten** okur, yani tek bayrak iki onayı taşırdı, ve **yazılmadığı
+hâlde verilen** onay, kimsenin fark etmediği onaydır.
+
+**Kapının fiilen ateşlemediğini bilmek bu kararı değiştirmiyor, ve sebebi
+yazılsın:** düz VT sorusu yalnız domain **NVMe olmayan** bir PCI işlevi
+istediğinde sorulur (`risky = {c for c in claims if not _is_nvme(c)}`), oysa
+`build`'in ürettiği domain kartsızdır — kartı sonradan `passthrough` ekler. Yani
+`build --setup` bugün o kapıya varmıyor. Bayrağın ayrı adlandırılması buna
+rağmen doğru: iddia kümesi domain'in tanımından geliyor, ve tanımı değiştiren
+bir sonraki bayrak kapıyı sessizce ateşler hâle getirebilir.
 
 ### Ölçülen ve ölçülmeyen (kip 2)
 
@@ -462,7 +471,8 @@ yazılınca şablondan gelir ve turla birlikte yaşar.
 
 **Neden `qemu:commandline`, libvirt'in `<sysinfo>`'su değil — ölçüldü
 (2026-09-01, libvirt 12.7.0, QEMU 11.1.1).** `<sysinfo>` bir `uuid` girdisi
-taşıyorsa domain `<uuid>`'siyle eşit olmak zorunda; domain UUID'sini host'unkine
+taşıyorsa domain `<uuid>`'siyle eşit olmak zorunda — aksi hâlde `define`
+*"UUID mismatch between &lt;uuid&gt; and &lt;sysinfo&gt;"* ile düşer; domain UUID'sini host'unkine
 çevirmek libvirt için yeni bir domain, ve swtpm durumu eski UUID'yle dizinli.
 Komut satırında libvirt `-uuid`'yi **önce**, `qemu:commandline`'ı **sona** yazar;
 QEMU'da sonraki `-smbios type=1,uuid=` öncekini ezer (`info uuid` ile çıplak
@@ -499,6 +509,136 @@ türetilemez: B1 kolunda ilk ikisi eşleşti, üçüncüsü hayırdı.
 **Yapmadıkları:** hypervisor biti, KVM imzası, `vendor_id`, ACPI OEM kimliği.
 Bunlar ayrı bir soru (misafirin sanal olduğunu gizlemek) ve bu bayrak onu
 sormuyor.
+
+### `--secure-boot` — yetenekli firmware ile kurulu anahtar ayrı cümleler
+
+Şablon baştan beri Secure Boot **yetenekli** bir firmware tanımlıyor; Windows
+11'in donanım denetimini bypass'sız geçmesinin sebebi o. Ama yetenekli olmak
+anahtarların kurulu olduğunu söylemez, ve bayrak tam o ikinci cümleyi yazıyor.
+Öntanımlı kapalı. `virt-firmware` (`extra`) eksikse tur **başında** reddedilir,
+sessizce atlanmaz.
+
+**Kanca yeri ölçüldü ve tek.** `define` firmware'i çözüp `<loader>` + `<nvram>`
+yollarını XML'e yazar ama **dosyayı oluşturmaz**; libvirt onu **başlatmada ve
+yalnız yoksa** üretir. Enrollment bu yüzden define'dan sonra, ilk `start`'tan
+önce yapılır — araya konan varstore olduğu gibi kullanılıyor (sha256 `start`
+boyunca değişmedi; firmware kendi değişkenlerini üstüne yazdı).
+
+**XML durumu söylemez, o yüzden ikinci sinyal tutuluyor.** `enrolled-keys='no'`
+satırı anahtarlı misafirde de anahtarsızda da aynıdır — libvirt'in dosyayı
+*nasıl üreteceğini* anlatır, içinde ne olduğunu değil. Araç metadata'ya
+`<secure-boot enrolled="yes" at="…"/>` yazar ve `status` **varstore ile kaydı
+yan yana** basar; çelişirse **ÇELİŞKİ** der. Sessiz gerileme (nvram silinir →
+SB kapanır, hata yok, rc=0) başka hiçbir yerde görünmüyor: `clean`,
+`build --force` ve `virsh undefine --nvram` üçü de o yolu açar.
+
+**Sondanın kapsamı:** varstore *değişken adlarını* ve `SecureBootEnable`'ı
+söyler; `SecureBoot`/`SetupMode` edk2'de **volatile**, dosyaya hiç düşmezler —
+*"şu anda zorluyor mu"* misafirin cümlesidir (`Confirm-SecureBootUEFI`).
+
+**Tanımı yeniden yazan komutlar varstore'a dokunmuyor** — ölçüldü `eject` ve
+`passthrough` için (2026-09-02 n=2, 2026-09-03 n=2 daha; sha256 sabit, SB satırı
+çelişkisiz). Dosyayı değiştiren şey misafirin kendi açılış/kapanışıdır.
+
+### `--memory` ve `--vcpu` — bellekte red, işlemcide uyarı
+
+Ayrımın sebebi mekanizma:
+
+- **Bellek paylaşılmaz.** Misafire verdiğiniz host'ta yoktur — bu makinede
+  ölçüldü: 8192 MiB'lik misafir koşarken QEMU'nun RSS'i 8.581.876 kB, ve host'un
+  kendi kullanımı 3458 MiB'den 12.244 MiB'ye çıkıyor (host misafir altında
+  kendisi için ~4052 MiB istiyor). Devredilen bir cihaz varken misafirin payı
+  ayrıca **sabitlenir** (pin) — takas bu tabloya hiç girmez. O yüzden
+  `--memory`'nin **gerçek bir tavanı** var: makinenin RAM'i eksi host'a ayrılan
+  pay, ve üstü **reddedilir**.
+- **İşlemci paylaşılır.** Misafire 16 vCPU vermek host'tan 16 çekirdek almaz,
+  zamanlayıcıyı aşırı bindirir: yavaşlatır, aç bırakmaz. O yüzden `--vcpu`'nun
+  üst sınırı **red değil uyarı**.
+
+`--memory`'nin tabanı **4096 MiB** (şablon Windows 11 kuruyor, o sürümün
+yayınlanmış tabanı bu) ve her makinede aynı; tavanı **ölçülerek** bulunur, çünkü
+aynı modelin ikinci makinesinde başka olur. `--vcpu` **çift ve en az 2** olmalı:
+şablonun topolojisi `threads=2` ile `cores=vcpu/2` eşleştiriyor, yani tek sayıda
+`<vcpu>` ile topoloji birbirini tutmaz — ve libvirt'in şeması bu uyuşmazlığı
+**geçirdiği için** denetim burada.
+
+**Hangi değeri seçeceğinizi araç önermez, ve bu bilerek böyle.** Ölçebildiği şey
+makinenin **kapasitesi**; ölçemediği şey, kabul edilen aralığın **neresinde**
+duracağınız — misafirin de host'un da iş yükü kurulum anında yok. Buraya
+yazılacak bir "ideal" sayı ölçüm değil tahmin olurdu, ve araca yazılan tahmin
+bir daha sorgulanmaz. Aracın yaptığı, **koşamayacak olanı reddedip** kalanı
+kararın verildiği yere koymak: `doctor` aralığı basar, `guest build` kullandığı
+değeri aynı tavanın yanında basar.
+
+**`doctor`'ın bastığı aralık `guest build`'in kabul ettiği aralığın tam
+kendisidir** — arada "kabul ama uyarı" bandı yoktur (sınandı: 23711 kabul, 23712
+ret). İkisi de aynı ölçümü **canlı** okur; saklanan ikinci bir kopya yoktur.
+Host'a ayrılan payın kendisi (4096 MiB) yukarıdaki ölçüme çapalıdır, ama **tek
+bir çalışma noktasından** alınmıştır: bu masaüstü, tek misafir, tek an. Daha
+ağır bir host oturumu daha fazlasını ister.
+
+### `--debloat` ve `--disable-defender` — neden iki ayrı bayrak
+
+İkisi ayrı bayrak, çünkü ayrı **anlara** yazıyorlar; ve ayrı olmalarının sebebi
+bir ölçüm.
+
+**`--debloat` specialize'da koşar** — çalışan Windows'un içinden. 47 önyüklü
+uygulamayı kaldırır, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz
+şifrelemesini engeller (`PreventDeviceEncryption`) ve özellik güncellemelerini
+erteler. Seçiciler ve tweak komutları `cschneegans/unattend-generator`'dan
+okundu, telemetri anahtarları Microsoft Learn'den doğrulandı.
+
+**İş iddia değil ölçümdür:** betik her adımı
+`C:\Users\Public\vfioctl-debloat.jsonl`'e JSON satırı olarak yazar (her registry
+yazması **geri okunur**), tur sonunda `report_debloat` bunu ajanla okuyup
+özetler, ve `guest debloat` sonradan yeniden okur.
+
+**Defender'ı `--debloat` tek başına kapatamaz — ölçüldü, iki kol da işlemez.**
+windowsPE `RunSynchronous` imaj uygulanmadan **önce** koşuyor (`setupact.log`:
+exit 0, kovan yok); specialize'da canlı kovan **Tamper Protection**'a takılıyor
+(rc=1, `WinDefend Start` 2'de kaldı). SmartScreen ve SAC — Defender servisi
+değiller — yine kapanır. Tepsiyi gizleyip bildirimleri susturan anahtarlar
+yalnız Defender **gerçekten kapalıysa** yazılır: açık ama sessiz bir Defender en
+kötü durumdur.
+
+**`--disable-defender` bir aşamayı değil kurucuyu değiştirir.** Defender'ın
+kapatılabildiği tek an, uygulanmış imaj henüz **offline** iken — ne çalışan bir
+OS, ne Tamper Protection — ve Windows Setup o anı hiç vermez. Bayrak verilince
+cevap dosyasının `<DiskConfiguration>` + `<ImageInstall>` bloğu **çıkar**,
+yerine `pe-install.cmd` geçer: bölümlemeyi (GPT: 260 MB ESP + 16 MB MSR + OS),
+`dism /Apply-Image`'i, `bcdboot`'u ve cevap dosyasını `Panther`'a kopyalamayı
+vfioctl kendisi yapar, sonra **offline kovanda** altı Defender servisini
+`Start=4`'e çeker ve `wpeutil reboot` ile setup.exe'yi durdurur.
+`cschneegans/unattend-generator` da tam olarak böyle yapıyor — Defender seçeneği
+yalnız o modda açılıyor (`Main.cs:443`).
+
+**Kanıt iki bağımsız kanaldan alınır:** `report_pe_install` WinPE günlüğünü
+hedefe kopyalar (`C:\Windows\Setup\Scripts\vfioctl-pe.log`) **ve** açılmış
+sistemdeki `WinDefend` servisini ayrıca okur — "kapalı" ancak ikisi birden
+söylüyorsa yazılır.
+
+**Etki alanı `--debloat`'tan büyüktür:** imajı Setup değil bu araç uygular, ve
+bir hata kurulumu yarıda bırakır. `pe-install.cmd`'nin her adımı denetlenir ve
+hata **durdurur** — ekran açık kalır, günlük hedefe kopyalanır, reboot edilmez.
+Yani turun yeniden başlaması tek başına *"adımlar geçti"* demektir.
+
+**Üç kolun üçü de ölçüldü.** Kip 1, SB'siz: 6 dk 45 sn rc=0 (2026-09-03).
+Kip 1, SB'li: 5 dk 46 sn rc=0 — SB kurulumu geciktirmiyor. **Kip 2, SB + host
+SMBIOS + `--debloat` + `--disable-defender` birlikte: 6 dk 49 sn rc=0**
+(2026-09-03, `win11-nvme`), `diskpart` fiziksel NVMe'yi hedefledi, PE günlüğü
+altı servisi de offline kovanda `0x4` okudu, açılmış sistemde
+`WinDefend Start=0x4` + `IsTamperProtected=False` + `MsMpEng` süreç sayısı 0.
+
+**Bölüm düzeni mekanizmanın bağımsız kanıtıdır:** pe-install'ın kurduğu disk
+**üç** bölümlüdür (ESP + MSR + OS) ve Setup'ın kurtarma bölümü **yoktur** —
+aynı diskin Setup'la kurulmuş hâli dört bölümlüydü. Host'tan `lsblk -f` ile
+görülür.
+
+**Ölçülen ve şaşırtan:** `--debloat` kurulumu uzatır (specialize **55 sn**), ama
+iki bayrak birlikte verildiğinde tur **kısalıyor** — aynı makine, aynı disk,
+aynı ISO, tek fark iki bayrak: 8 dk 34 sn (bayraksız, 2026-09-02) → 6 dk 49 sn.
+Sebep `--disable-defender`'ın kendisi: `dism /Apply-Image` yolu Setup'ın kendi
+imaj uygulamasından hızlı. İki tur da n=1.
 
 ---
 
