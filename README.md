@@ -393,19 +393,53 @@ debloat` yeniden okur. `win11-test`'te ölçüldü (2026-09-02): 29 uygulama
 kaldırıldı, 22'si zaten bu 25H2 imajında yoktu, 63 registry yazmasının 63'ü
 doğrulandı.
 
-> **⚠ Defender kurulum anında KAPATILAMIYOR — ölçüldü, 25H2.** İki yol da
-> denendi ve ikisi de işlemiyor: Setup'ın windowsPE `RunSynchronous`'u imaj
-> uygulanmadan **önce** koşuyor (düzenlenecek offline kovan yok), specialize'da
-> canlı kovan ise **Tamper Protection**'a takılıyor. Üreticinin başarmasının tek
-> sebebi kendi WinPE betiğinin imajı **kendisi** uygulaması; bu araç imajı
-> Setup'a uygulatır, o pencere yoktur. Betik Defender'ı **açık bırakır ve durumu
-> kayda geçer**; SmartScreen ve SAC (Defender servisi değiller) kapanır.
-> Tepsiyi gizleyip bildirimleri susturan anahtarlar, Defender **gerçekten
-> kapalıysa** yazılır — açık kaldığı için yazılmaz (açık ama sessiz bir Defender
-> en kötü durumdur).
+> **⚠ Defender'ı tek başına `--debloat` kapatamaz — kapatan bayrak
+> `--disable-defender` (aşağıda).** `--debloat` çalışan Windows'un içinden
+> yazar; Defender açıkken **Tamper Protection** o yazmayı reddeder (ölçüldü
+> 2026-09-02: rc=1, `WinDefend Start` 2'de kaldı). SmartScreen ve SAC (Defender
+> servisi değiller) yine kapanır. Tepsiyi gizleyip bildirimleri susturan
+> anahtarlar yalnız Defender **gerçekten kapalıysa** yazılır — açık ama sessiz
+> bir Defender en kötü durumdur.
 
-`--debloat`, `--secure-boot` ve `--host-smbios` ile birlikte verilebilir; günlük
-misafiri kurarken üçü aynı turda koşar.
+#### Defender'ı gerçekten kapatmak: `--disable-defender` (öntanımlı kapalı)
+
+Bu bayrak bir aşamayı değil **kurucuyu** değiştirir, ve tek sebebi şu: Defender
+çalışan bir Windows'un içinden kapatılamaz. Kapatılabildiği tek an, uygulanmış
+imaj henüz **offline** iken — ne çalışan bir OS, ne Tamper Protection. Windows
+Setup o anı hiç vermez: kendi windowsPE `RunSynchronous`'u imaj uygulanmadan
+**önce** koşar (ölçüldü: `setupact.log`, exit 0, hiçbir birimde kovan yok). O
+yüzden bayrak verilince cevap dosyasının `<DiskConfiguration>` + `<ImageInstall>`
+bloğu **çıkar** ve yerine `pe-install.cmd` geçer: bölümlemeyi (GPT: 260 MB ESP +
+16 MB MSR + OS), `dism /Apply-Image`'i, `bcdboot`'u ve cevap dosyasını
+`Panther`'a kopyalamayı vfioctl kendisi yapar, sonra **offline kovanda** altı
+Defender servisini `Start=4`'e çeker ve `wpeutil reboot` ile setup.exe'yi
+durdurur. `cschneegans/unattend-generator` da tam olarak böyle yapıyor —
+Defender seçeneği yalnız o modda açılıyor (`Main.cs:443`).
+
+```sh
+vfioctl guest --name win11-test build --debloat --disable-defender \
+  --win-iso ~/İndirilenler/win11.iso \
+  --user pars --password-file ~/.images/win11-test.pass
+```
+
+**Tur sonunda `report_pe_install` iddiayı değil kanıtı basar:** WinPE günlüğü
+hedefe kopyalanır (`C:\Windows\Setup\Scripts\vfioctl-pe.log`) ve **açılmış**
+sistemdeki `WinDefend` servisi ayrıca okunur — "kapalı" ancak ikisi birden
+söylüyorsa yazılır. `win11-test`'te uçtan uca ölçüldü (2026-09-03, 6 dk 45 sn,
+rc=0): offline kovanda altı servisin altısı `0x4`, açılışta `WinDefend Start=0x4`
+servis Stopped/Disabled, `IsTamperProtected=False`, `MsMpEng` süreç sayısı **0**.
+Aynı turda `--debloat`'ın specialize kolu da geçti (Defender zaten kapalı olduğu
+için Tamper Protection ayakta değildi) ve tepsi/bildirim anahtarları yazıldı.
+
+> **⚠ Bu bayrağın etki alanı `--debloat`'tan büyüktür.** İmajı Setup değil bu
+> araç uygular; bir hata kurulumu yarıda bırakır. `pe-install.cmd`'nin her adımı
+> denetlenir ve hata **durdurur** — ekran açık kalır, günlük hedefe kopyalanır,
+> reboot edilmez. Yani turun yeniden başlaması tek başına "adımlar geçti"
+> demektir. **Ölçülmemiş iki kol:** Secure Boot ile birlikte, ve kip 2
+> (`--system-nvme`) — orada `diskpart` fiziksel NVMe'yi hedefler.
+
+`--debloat`, `--disable-defender`, `--secure-boot` ve `--host-smbios` birlikte
+verilebilir; günlük misafiri kurarken dördü aynı turda koşar.
 
 ### 5. Kurulum ortamını çıkar
 
@@ -638,6 +672,7 @@ silinmez, listelenir.
 | `selftest` | N tur gerçek devir, yargılanmış | hayır (günlük) |
 | `guest build` | boş diskten kurulu Windows'a | domain + imaj |
 | `guest build --debloat` | kurulumda 47 uygulama + telemetri + tweak'leri kırpar | misafir (specialize) |
+| `guest build --disable-defender` | imajı WinPE'de kendisi uygular, Defender'ı offline kovanda kapatır | misafir (windowsPE) |
 | `guest build --adopt` | kurulu bir diski sahiplenir | yalnız domain |
 | `guest debloat` | son `--debloat` turunun raporunu geri okur | hayır |
 | `guest setup` | misafir betiklerini sürer (NVIDIA/VDD/LG) | misafir |
