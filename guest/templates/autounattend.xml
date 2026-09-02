@@ -108,57 +108,25 @@
                xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State"
                xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
 
-      <!-- GPT/UEFI: ESP + MSR + one OS partition that takes the rest. No separate
-           recovery partition; WinRE lands inside the OS partition, which Setup
-           accepts. DiskID 0 is the only disk in the domain — the CD-ROMs are
-           not disks. -->
-      <DiskConfiguration>
-        <WillShowUI>OnError</WillShowUI>
-        <Disk wcm:action="add">
-          <DiskID>0</DiskID>
-          <WillWipeDisk>true</WillWipeDisk>
-          <CreatePartitions>
-            <CreatePartition wcm:action="add">
-              <Order>1</Order><Type>EFI</Type><Size>260</Size>
-            </CreatePartition>
-            <CreatePartition wcm:action="add">
-              <Order>2</Order><Type>MSR</Type><Size>16</Size>
-            </CreatePartition>
-            <CreatePartition wcm:action="add">
-              <Order>3</Order><Type>Primary</Type><Extend>true</Extend>
-            </CreatePartition>
-          </CreatePartitions>
-          <ModifyPartitions>
-            <ModifyPartition wcm:action="add">
-              <Order>1</Order><PartitionID>1</PartitionID>
-              <Format>FAT32</Format><Label>System</Label>
-            </ModifyPartition>
-            <ModifyPartition wcm:action="add">
-              <Order>2</Order><PartitionID>2</PartitionID>
-            </ModifyPartition>
-            <ModifyPartition wcm:action="add">
-              <Order>3</Order><PartitionID>3</PartitionID>
-              <Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter>
-            </ModifyPartition>
-          </ModifyPartitions>
-        </Disk>
-      </DiskConfiguration>
+      <!-- HOW THE IMAGE GETS ONTO THE DISK, and it is one of two ways.
 
-      <ImageInstall>
-        <OSImage>
-          <InstallFrom>
-            <MetaData wcm:action="add">
-              <Key>/IMAGE/NAME</Key>
-              <Value>@@IMAGENAME@@</Value>
-            </MetaData>
-          </InstallFrom>
-          <InstallTo>
-            <DiskID>0</DiskID>
-            <PartitionID>3</PartitionID>
-          </InstallTo>
-          <WillShowUI>OnError</WillShowUI>
-        </OSImage>
-      </ImageInstall>
+           Normally this is <DiskConfiguration> + <ImageInstall>: Setup
+           partitions DiskID 0 (GPT: 260 MB ESP, 16 MB MSR, one OS partition
+           taking the rest, no separate recovery partition — WinRE lands inside
+           the OS partition, which Setup accepts) and applies the image by NAME
+           (not index; this ISO's six editions are not in the widely repeated
+           index order).
+
+           When the round is given the disable-defender flag, the block instead
+           becomes a single RunSynchronous that hands the whole windowsPE stage
+           to pe-install.cmd, which partitions and applies the image ITSELF and
+           then edits the offline SYSTEM hive to disable Defender before any OS
+           boots. That is the only moment Defender can be turned off — Tamper
+           Protection is up by specialize, and Setup's own RunSynchronous runs
+           before the image is applied (both measured 2026-09-02). The renderer
+           picks which of the two fills this slot; UserData below stays either
+           way. -->
+      @@WINPE_INSTALL@@
 
       <UserData>
         <!-- An empty Key is not an omission: it is what tells Setup there is no

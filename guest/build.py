@@ -2082,6 +2082,69 @@ DEBLOAT_STAGE_XML = r"""<RunSynchronousCommand wcm:action="add">
         </RunSynchronousCommand>"""
 
 
+# @@WINPE_INSTALL@@ becomes one of these. The normal one is what Setup has
+# always used; {imagename} is filled in by the renderer before it goes in, so
+# the slot carries no nested placeholder for render() to trip over.
+SETUP_INSTALL_XML = """<DiskConfiguration>
+        <WillShowUI>OnError</WillShowUI>
+        <Disk wcm:action="add">
+          <DiskID>0</DiskID>
+          <WillWipeDisk>true</WillWipeDisk>
+          <CreatePartitions>
+            <CreatePartition wcm:action="add">
+              <Order>1</Order><Type>EFI</Type><Size>260</Size>
+            </CreatePartition>
+            <CreatePartition wcm:action="add">
+              <Order>2</Order><Type>MSR</Type><Size>16</Size>
+            </CreatePartition>
+            <CreatePartition wcm:action="add">
+              <Order>3</Order><Type>Primary</Type><Extend>true</Extend>
+            </CreatePartition>
+          </CreatePartitions>
+          <ModifyPartitions>
+            <ModifyPartition wcm:action="add">
+              <Order>1</Order><PartitionID>1</PartitionID>
+              <Format>FAT32</Format><Label>System</Label>
+            </ModifyPartition>
+            <ModifyPartition wcm:action="add">
+              <Order>2</Order><PartitionID>2</PartitionID>
+            </ModifyPartition>
+            <ModifyPartition wcm:action="add">
+              <Order>3</Order><PartitionID>3</PartitionID>
+              <Format>NTFS</Format><Label>Windows</Label><Letter>C</Letter>
+            </ModifyPartition>
+          </ModifyPartitions>
+        </Disk>
+      </DiskConfiguration>
+
+      <ImageInstall>
+        <OSImage>
+          <InstallFrom>
+            <MetaData wcm:action="add">
+              <Key>/IMAGE/NAME</Key>
+              <Value>{imagename}</Value>
+            </MetaData>
+          </InstallFrom>
+          <InstallTo>
+            <DiskID>0</DiskID>
+            <PartitionID>3</PartitionID>
+          </InstallTo>
+          <WillShowUI>OnError</WillShowUI>
+        </OSImage>
+      </ImageInstall>"""
+
+# --disable-defender swaps the block above for this: setup.exe's whole windowsPE
+# stage is handed to pe-install.cmd, which applies the image itself and turns
+# Defender off in the offline hive before the first boot. See pe-install.cmd.
+PE_INSTALL_RUNSYNC_XML = r"""<RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Description>vfioctl applies the image and disables Defender offline</Description>
+          <Path>cmd /c for %i in (C D E F G H I) do @if exist %i:\vfioctl\pe-install.cmd call %i:\vfioctl\pe-install.cmd</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>"""
+
+
 def nvme_hostdev_xml(address: str, *, boot_order: int | None = None) -> str:
     """The <hostdev> for one controller; a boot entry only when it is the system disk."""
     return NVME_HOSTDEV_XML.format(
@@ -2961,15 +3024,18 @@ def _stage_crlf(src_path: Path, dst_path: Path) -> None:
 
 
 def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path,
-                       *, debloat: bool = False):
+                       *, debloat: bool = False, disable_defender: bool = False,
+                       image_name: str = ""):
     """Small ISO with autounattend.xml at the root.
 
     The 8.5 GB Windows ISO is never repacked: Setup scans the root of every
     attached drive, so a second CD-ROM answers it. That is what makes a failed
     round cheap -- rebuilding this takes under a second.
 
-    With debloat, one more file rides along under \\vfioctl: the PowerShell
-    stripper the specialize pass runs. It keeps LF (PowerShell reads either).
+    With debloat, the PowerShell stripper rides along (LF; PowerShell reads
+    either). With disable_defender, pe-install.cmd rides along as CRLF (cmd.exe
+    mis-parses LF batch files) and its one @@IMAGENAME@@ is filled in here --
+    the answer file is not the only place that has to name the edition.
     """
     staging = workdir / "iso"
     if staging.exists():
@@ -2984,6 +3050,14 @@ def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path,
     if debloat:
         (staging / "vfioctl" / "debloat.ps1").write_bytes(
             (TEMPLATES / "debloat.ps1").read_text(encoding="utf-8").encode("utf-8"))
+
+    if disable_defender:
+        pe = (TEMPLATES / "pe-install.cmd").read_text(encoding="utf-8")
+        if "@@IMAGENAME@@" not in pe:
+            die("pe-install.cmd @@IMAGENAME@@ yer tutucusunu taşımıyor")
+        pe = pe.replace("@@IMAGENAME@@", image_name)
+        (staging / "vfioctl" / "pe-install.cmd").write_bytes(
+            pe.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
 
     out_iso.unlink(missing_ok=True)
     run([
@@ -4445,6 +4519,39 @@ DEFENDER_SYSTRAY = r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security 
 DEFENDER_NOTIFY = r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications"
 
 
+def report_pe_install(name: str) -> int:
+    """Read back what pe-install.cmd did, next to the booted Defender service.
+
+    The WinPE script edited the offline hive and copied its log onto the target
+    (W:\\Windows\\Setup\\Scripts\\vfioctl-pe.log). "Disabled" is only true if the
+    booted WinDefend service actually came up Start=4, so both are printed and
+    the last line is the verdict.
+    """
+    print()
+    say(f"===== pe-install (offline Defender) raporu: {name}")
+    log = guest_read_text(name, r"C:\Windows\Setup\Scripts\vfioctl-pe.log")
+    if log:
+        # The whole log is short; print the lines that carry the verdict.
+        for line in log.splitlines():
+            s = line.strip()
+            if s and any(k in s for k in ("load_rc", "unload_rc", "Start", "FAIL",
+                                          "apply", "diskpart", "bcdboot", "done")):
+                say(f"    PE | {s}")
+    else:
+        say("    PE | vfioctl-pe.log yok -- pe-install ya koşmadı ya da hedefe "
+            "kopyalayamadı (ekran görüntüsüne bak)")
+    live = registry_value(name, r"HKLM\SYSTEM\CurrentControlSet\Services\WinDefend", "Start")
+    svc = ps_json(name, "Get-Service WinDefend | Select-Object Status,StartType | ConvertTo-Json -Compress")
+    svc0 = svc[0] if svc else {}
+    tp = ps_json(name, "@{tp=(Get-MpComputerStatus).IsTamperProtected} | ConvertTo-Json -Compress")
+    tp0 = (tp[0].get("tp") if tp else "?")
+    disabled = (live == "0x4") or (str(svc0.get("StartType")) in ("4", "Disabled"))
+    say(f"    NOW | açılışta WinDefend Start={live} "
+        f"servis={svc0.get('Status')}/{svc0.get('StartType')} tamper={tp0} "
+        f"-> Defender {'KAPALI' if disabled else 'AÇIK'}")
+    return 0 if log else 1
+
+
 def report_debloat(name: str) -> int:
     """Read back what debloat.ps1 did, and settle the two Defender-gated keys.
 
@@ -4658,6 +4765,10 @@ def cmd_build(a):
             die("--adopt ile --debloat birlikte verilmez: sahiplenen tur cevap "
                 "dosyası üretmiyor, yani specialize'da koşacak bir arındırma da "
                 "yok. Arındırma kuran turun işidir (--adopt'suz).")
+        if a.disable_defender:
+            die("--adopt ile --disable-defender birlikte verilmez: bu tur imaj "
+                "uygulamıyor, yani offline kovanı düzenleyecek bir an da yok. "
+                "Defender ancak kuran tur imajı kendisi uygularken kapatılır.")
         say("--adopt: kurulum YAPILMAYACAK -- cevap dosyası üretilmez, "
             "kurulum ortamı takılmaz, hesap açılmaz, misafir başlatılmaz. "
             "Kuruluma ait bayraklar (--user, --locale, --win-iso …) bu turda "
@@ -4740,17 +4851,23 @@ def cmd_build(a):
         workdir.chmod(0o700)
         unattend_iso = workdir / "unattend.iso"
 
-        # 1. autounattend.xml
+        # 1. autounattend.xml. Which installer fills the windowsPE slot is the
+        #    one real fork: normally Setup (<DiskConfiguration> + <ImageInstall>),
+        #    with --disable-defender the pe-install.cmd RunSynchronous. The
+        #    edition name is formatted into the Setup block here so the rendered
+        #    slot carries no nested placeholder.
+        winpe_install = (PE_INSTALL_RUNSYNC_XML if a.disable_defender
+                         else SETUP_INSTALL_XML.format(imagename=xml_escape(a.image_name)))
         xml = render(TEMPLATES / "autounattend.xml", {
             "UILANG": a.locale,
             "INPUTLOCALE": a.locale,
             "SYSLOCALE": a.locale,
             "USERLOCALE": a.locale,
-            "IMAGENAME": a.image_name,
             "HOSTNAME": a.hostname or a.name.upper()[:15],
             "TIMEZONE": a.timezone,
             "USER": user,
             "PASSWORD": xml_escape(password),
+            "WINPE_INSTALL": winpe_install,
             # Empty unless --debloat; an off round stages no stripper.
             "DEBLOAT_STAGE": DEBLOAT_STAGE_XML if a.debloat else "",
         })
@@ -4760,11 +4877,16 @@ def cmd_build(a):
         say(f"autounattend.xml üretildi: {rendered} (parola taşır, makine-yerel)")
         if a.debloat:
             say("  --debloat: 47 uygulama + telemetri + tweak'ler specialize'da "
-                "koşacak (kurulum uzar); Defender 25H2'de kurulumda "
-                "kapatılamıyor, durumu kayda geçer")
+                "koşacak (kurulum uzar)")
+        if a.disable_defender:
+            say("  --disable-defender: imajı vfioctl WinPE'de kendisi uygular "
+                "(diskpart + dism) ve Defender'ı offline kovanda kapatır -- "
+                "Setup'ın kurulum bloğu bu turda yok")
 
         # 2. helper ISO
-        build_unattend_iso(workdir, xml, unattend_iso, debloat=a.debloat)
+        build_unattend_iso(workdir, xml, unattend_iso, debloat=a.debloat,
+                           disable_defender=a.disable_defender,
+                           image_name=a.image_name)
 
         # Escaped, because these land inside XML attributes and a Linux path
         # may legally hold & or an apostrophe. Unescaped, the failure is
@@ -4945,6 +5067,12 @@ def cmd_build(a):
     # failure here does not fail the build -- the guest is installed and driveable.
     if a.debloat:
         report_debloat(a.name)
+
+    # pe-install.cmd ran even earlier, in WinPE, and disabled Defender offline.
+    # Its log was copied onto the target; read it, and read the booted service,
+    # so "disabled" is evidence rather than a claim.
+    if a.disable_defender:
+        report_pe_install(a.name)
 
     # THE GUEST-SIDE SETUP IS OPT-IN, and the reason is the domain this round
     # builds: it carries no ivshmem device, so looking-glass.ps1 refuses at its
@@ -5498,8 +5626,21 @@ def main(argv: list[str] | None = None) -> int:
     b.add_argument("--debloat", action=argparse.BooleanOptionalAction,
                    default=False,
                    help="kurulum anında 47 uygulamayı kaldır, telemetriyi kıs, "
-                        "Defender/SmartScreen/SAC'ı kapat ve cihaz şifrelemesini "
-                        "engelle (specialize pass'inde; kurulum uzar)")
+                        "SmartScreen/SAC'ı kapat ve cihaz şifrelemesini engelle "
+                        "(specialize pass'inde; kurulum uzar). Defender'ın "
+                        "kendisi için --disable-defender gerekir")
+    # A SEPARATE FLAG, AND IT CHANGES THE INSTALLER, NOT JUST A PASS. Defender
+    # cannot be turned off from a running Windows (Tamper Protection, measured),
+    # so the only way is to apply the image ourselves in WinPE and edit the
+    # offline hive first -- which replaces Setup's <ImageInstall> with
+    # pe-install.cmd. That is a bigger blast radius than --debloat, so it is its
+    # own opt-in rather than folded in. Composes with --debloat (apps/telemetry
+    # in specialize) and with --secure-boot / --host-smbios.
+    b.add_argument("--disable-defender", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="Windows Defender'ı kapat -- imajı Setup yerine vfioctl "
+                        "WinPE'de uygular ve offline kovanda kapatır (mecburen; "
+                        "çalışan Windows'ta Tamper Protection engelliyor)")
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("status", help="domain ve ajan durumu")
