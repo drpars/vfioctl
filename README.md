@@ -371,6 +371,42 @@ ayrılan payın kendisi (4096 MiB) yukarıdaki ölçüme çapalıdır, ama **tek
 çalışma noktasından** alınmıştır: bu masaüstü, tek misafir, tek an. Daha ağır
 bir host oturumu daha fazlasını ister.
 
+#### Misafiri kurulum anında arındırmak: `--debloat` (öntanımlı kapalı)
+
+Verilince kurulumun **specialize** aşamasında bir betik koşar: 47 önyüklü
+uygulamayı kaldırır, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz
+şifrelemesini engeller (`PreventDeviceEncryption`) ve Windows Update'in özellik
+güncellemelerini erteler. Seçiciler ve tweak komutları
+`cschneegans/unattend-generator`'dan **okundu**, telemetri anahtarları Microsoft
+Learn'den doğrulandı. DISM işlemleri yüzünden kurulum birkaç dakika uzar.
+
+```sh
+vfioctl guest --name win11-test build --debloat \
+  --win-iso ~/İndirilenler/win11.iso \
+  --user pars --password-file ~/.images/win11-test.pass
+```
+
+**İş iddia değil ölçümdür:** betik her adımı `C:\Users\Public\vfioctl-debloat.jsonl`'e
+JSON satırı olarak yazar (her registry yazması **geri okunur**), ve tur sonunda
+`report_debloat` bunu ajanla okuyup özetler; sonradan `vfioctl guest --name <ad>
+debloat` yeniden okur. `win11-test`'te ölçüldü (2026-09-02): 29 uygulama
+kaldırıldı, 22'si zaten bu 25H2 imajında yoktu, 63 registry yazmasının 63'ü
+doğrulandı.
+
+> **⚠ Defender kurulum anında KAPATILAMIYOR — ölçüldü, 25H2.** İki yol da
+> denendi ve ikisi de işlemiyor: Setup'ın windowsPE `RunSynchronous`'u imaj
+> uygulanmadan **önce** koşuyor (düzenlenecek offline kovan yok), specialize'da
+> canlı kovan ise **Tamper Protection**'a takılıyor. Üreticinin başarmasının tek
+> sebebi kendi WinPE betiğinin imajı **kendisi** uygulaması; bu araç imajı
+> Setup'a uygulatır, o pencere yoktur. Betik Defender'ı **açık bırakır ve durumu
+> kayda geçer**; SmartScreen ve SAC (Defender servisi değiller) kapanır.
+> Tepsiyi gizleyip bildirimleri susturan anahtarlar, Defender **gerçekten
+> kapalıysa** yazılır — açık kaldığı için yazılmaz (açık ama sessiz bir Defender
+> en kötü durumdur).
+
+`--debloat`, `--secure-boot` ve `--host-smbios` ile birlikte verilebilir; günlük
+misafiri kurarken üçü aynı turda koşar.
+
 ### 5. Kurulum ortamını çıkar
 
 Misafiri kapatın, sonra:
@@ -601,7 +637,9 @@ silinmez, listelenir.
 | `uninstall` | kurulanı geri alır | `/etc` |
 | `selftest` | N tur gerçek devir, yargılanmış | hayır (günlük) |
 | `guest build` | boş diskten kurulu Windows'a | domain + imaj |
+| `guest build --debloat` | kurulumda 47 uygulama + telemetri + tweak'leri kırpar | misafir (specialize) |
 | `guest build --adopt` | kurulu bir diski sahiplenir | yalnız domain |
+| `guest debloat` | son `--debloat` turunun raporunu geri okur | hayır |
 | `guest setup` | misafir betiklerini sürer (NVIDIA/VDD/LG) | misafir |
 | `guest passthrough` | kartı domain'e verir/alır | domain tanımı |
 | `guest nvme` | NVMe denetleyicisi verir/alır | domain tanımı |

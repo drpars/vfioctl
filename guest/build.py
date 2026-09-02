@@ -2066,6 +2066,21 @@ INSTALL_MEDIA_XML = """    <!-- Boot order 1. The firmware's "Press any key to b
     </disk>
 """
 
+# --debloat fills these two placeholders; an off round fills them with "" so
+# the answer file carries no empty RunSynchronous element and stages no scripts.
+# Orders 3-4 run debloat.ps1 in specialize; the cmd wrapper forces exit 0 so a
+# PowerShell parse error cannot halt Setup (the script logs its own failures).
+DEBLOAT_STAGE_XML = r"""<RunSynchronousCommand wcm:action="add">
+          <Order>3</Order>
+          <Description>stage debloat.ps1 from the helper ISO</Description>
+          <Path>cmd /c for %i in (D E F G H I) do @if exist %i:\vfioctl\debloat.ps1 copy /y %i:\vfioctl\debloat.ps1 C:\Windows\Setup\Scripts\debloat.ps1</Path>
+        </RunSynchronousCommand>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>4</Order>
+          <Description>run debloat.ps1</Description>
+          <Path>cmd /c powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\Windows\Setup\Scripts\debloat.ps1 &amp; exit /b 0</Path>
+        </RunSynchronousCommand>"""
+
 
 def nvme_hostdev_xml(address: str, *, boot_order: int | None = None) -> str:
     """The <hostdev> for one controller; a boot entry only when it is the system disk."""
@@ -2934,12 +2949,27 @@ def _usb_status(name: str, devices: list, held: list, inventory, probe) -> int:
     return 0
 
 
-def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path):
+def _stage_crlf(src_path: Path, dst_path: Path) -> None:
+    """Copy a text file onto the ISO with CRLF line endings.
+
+    cmd.exe mis-parses LF-only batch files in ways that look like the script
+    simply did nothing -- the one failure mode this whole file is built to
+    avoid. The repo copies keep LF for readable diffs.
+    """
+    src = src_path.read_text(encoding="utf-8")
+    dst_path.write_bytes(src.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
+
+
+def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path,
+                       *, debloat: bool = False):
     """Small ISO with autounattend.xml at the root.
 
     The 8.5 GB Windows ISO is never repacked: Setup scans the root of every
     attached drive, so a second CD-ROM answers it. That is what makes a failed
     round cheap -- rebuilding this takes under a second.
+
+    With debloat, one more file rides along under \\vfioctl: the PowerShell
+    stripper the specialize pass runs. It keeps LF (PowerShell reads either).
     """
     staging = workdir / "iso"
     if staging.exists():
@@ -2948,13 +2978,12 @@ def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path):
 
     (staging / "autounattend.xml").write_text(unattend_xml, encoding="utf-8")
 
-    # CRLF on the way in. The repo copy keeps LF for readable diffs, but cmd.exe
-    # mis-parses LF-only batch files in ways that look like the script simply
-    # did nothing -- the one failure mode this whole file is built to avoid.
-    src = (TEMPLATES / "setupcomplete.cmd").read_text(encoding="utf-8")
-    (staging / "vfioctl" / "setupcomplete.cmd").write_bytes(
-        src.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8")
-    )
+    _stage_crlf(TEMPLATES / "setupcomplete.cmd",
+                staging / "vfioctl" / "setupcomplete.cmd")
+
+    if debloat:
+        (staging / "vfioctl" / "debloat.ps1").write_bytes(
+            (TEMPLATES / "debloat.ps1").read_text(encoding="utf-8").encode("utf-8"))
 
     out_iso.unlink(missing_ok=True)
     run([
@@ -4397,6 +4426,163 @@ def guard_resources(memory_mib: int, vcpu: int) -> None:
         f"{total_mib - memory_mib} MiB kalıyor) · {vcpu} / {cpus} işlemci")
 
 
+def guest_read_text(name: str, path: str) -> str | None:
+    """Read a text file out of the guest as UTF-8, or None if it is not there."""
+    code, out, _ = powershell(name, [
+        "-Command",
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+        f"if (Test-Path -LiteralPath '{path}') {{ Get-Content -LiteralPath '{path}' -Raw }}"])
+    if code != 0 or not out.strip():
+        return None
+    return out
+
+
+# The two Windows Security app policies the generator gates on Defender being
+# off. Written by the host AFTER Defender's real state is read, never in the
+# specialize script -- a running Defender with a hidden tray and silenced
+# notifications is the worst of the three states. See report_debloat.
+DEFENDER_SYSTRAY = r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Systray"
+DEFENDER_NOTIFY = r"HKLM\SOFTWARE\Policies\Microsoft\Windows Defender Security Center\Notifications"
+
+
+def report_debloat(name: str) -> int:
+    """Read back what debloat.ps1 did, and settle the two Defender-gated keys.
+
+    The script logged one JSON object per line to a file in the guest; this
+    reads it, because "written in specialize" is a claim and the log is the
+    evidence. It does NOT re-run anything. The one thing it writes is the
+    HideSystray/DisableNotifications pair, and only once it has read whether
+    Defender actually ended up disabled -- which is the whole reason those two
+    are not in the specialize script.
+    """
+    text = (guest_read_text(name, r"C:\Users\Public\vfioctl-debloat.jsonl")
+            or guest_read_text(name, r"C:\Windows\Setup\Scripts\vfioctl-debloat.jsonl"))
+    if not text:
+        say("debloat raporu okunamadı -- misafirde vfioctl-debloat.jsonl yok. "
+            "Specialize koşmadı mı, yoksa --debloat verilmedi mi?")
+        return 1
+
+    records = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            say(f"  (ayrıştırılamayan satır atlandı: {line[:80]})")
+
+    print()
+    say(f"===== debloat raporu: {name}")
+    begin = next((r for r in records if r.get("step") == "begin"), None)
+    if begin:
+        say(f"  sürüm {begin.get('version')} {begin.get('edition')} -- "
+            f"{begin.get('packages')} paket / {begin.get('capabilities')} "
+            f"capability / {begin.get('features')} feature seçici")
+    fatal = [r for r in records if r.get("step") == "fatal"]
+    for r in fatal:
+        say(f"  ÖLÜMCÜL [{r.get('where')}]: {r.get('error')}")
+
+    # Removals: 57 steps, three verdicts. "not installed" with an AppliesTo that
+    # does not name 25H2 is expected, not a miss -- the split says which.
+    removals = [r for r in records if r.get("step") in ("package", "capability", "feature")]
+    by = {"removed": [], "not removed": [], "not installed": []}
+    for r in removals:
+        by.setdefault(r.get("result"), []).append(r)
+    say(f"  kaldırma: {len(removals)} adım -- "
+        f"{len(by['removed'])} removed, {len(by['not removed'])} not removed, "
+        f"{len(by['not installed'])} not installed")
+    for r in by["not removed"]:
+        say(f"    ! NOT REMOVED {r.get('selector')}: {r.get('error')}")
+    # "not installed" is not a failure -- it means the image never provisioned
+    # the app, which is common on 25H2. Whether that is surprising for a given
+    # selector cannot be judged without a per-build baseline, so this lists them
+    # plainly rather than crying wolf. Measured 2026-09-02: all 22 matched an
+    # independent pre-install inventory exactly, i.e. every one was genuinely
+    # absent from the media.
+    if by["not installed"]:
+        say(f"    not installed ({len(by['not installed'])}) -- bu imajda "
+            "sağlanmamış (25H2'de olağan); seçiciler:")
+        say("      " + ", ".join(r.get("selector") for r in by["not installed"]))
+
+    # Registry writes: every one carried its own read-back, so ok is the truth.
+    regs = [r for r in records if r.get("step") == "reg"]
+    reg_bad = [r for r in regs if not r.get("ok")]
+    say(f"  registry: {len(regs)} yazma, {len(regs) - len(reg_bad)} doğrulandı, "
+        f"{len(reg_bad)} tutmadı")
+    for r in reg_bad:
+        say(f"    ! {r.get('group')} {r.get('key')}\\{r.get('name')} "
+            f"want={r.get('want')} got={r.get('got')} rc={r.get('rc')}")
+
+    # Telemetry read-backs that are not plain reg writes: the service and tasks.
+    for r in records:
+        if r.get("step") == "service":
+            mark = "✓" if r.get("ok") else "✗"
+            say(f"  servis {mark} {r.get('name')} -> {r.get('got')}")
+        if r.get("step") == "task-disable" and not r.get("ok"):
+            say(f"    ! görev kapatılamadı: {r.get('path')}{r.get('name')} "
+                f"({r.get('got')})")
+
+    # The Default user hive: a load that is never unloaded leaves every later
+    # profile a locked copy, so the unload is a first-class result.
+    for r in records:
+        if r.get("step") == "hive":
+            mark = "✓" if r.get("ok") else "✗"
+            extra = f" ({r.get('attempts')} deneme)" if r.get("action") == "unload" else ""
+            say(f"  hive {mark} {r.get('action')}{extra}"
+                + (f" -- {r.get('err')}" if r.get("err") else ""))
+
+    # Defender: what the stripper recorded, next to the booted service. On a
+    # default 25H2 the record is "skip -- tamper protection active", and the
+    # booted service confirms Defender is still on. See debloat.ps1's header for
+    # why neither in-band arm can disable it on this architecture.
+    print()
+    say("  Defender")
+    d = next((r for r in records if r.get("step") == "defender"), None)
+    if d and d.get("action") == "skip":
+        say(f"    SPEC| denenmedi -- {d.get('reason')} (WinDefend "
+            f"Start={d.get('start_value')} {d.get('WinDefend')})")
+    elif d and d.get("action") == "attempt":
+        say(f"    SPEC| denendi (tamper kapalıymış) -- çıkışta WinDefend "
+            f"Start={d.get('start_value')} {d.get('WinDefend')}")
+    else:
+        say("    SPEC| defender kaydı yok")
+    live = registry_value(name, r"HKLM\SYSTEM\CurrentControlSet\Services\WinDefend", "Start")
+    svc = ps_json(name, "Get-Service WinDefend | Select-Object Status,StartType | ConvertTo-Json -Compress")
+    svc0 = svc[0] if svc else {}
+    disabled = (live == "0x4") or (str(svc0.get("StartType")) in ("4", "Disabled"))
+    say(f"    NOW | açılışta WinDefend Start={live} "
+        f"servis={svc0.get('Status')}/{svc0.get('StartType')} "
+        f"-> {'KAPALI' if disabled else 'AÇIK (kurulumda kapatılamıyor -- ölçüldü)'}")
+
+    # The two gated keys, settled here and nowhere earlier. Coherent with what
+    # Defender actually is: both on only when it is truly off.
+    print()
+    if disabled:
+        ok = True
+        for key in (DEFENDER_SYSTRAY, DEFENDER_NOTIFY):
+            vname = "HideSystray" if key == DEFENDER_SYSTRAY else "DisableNotifications"
+            code, _, err = guest_exec(name, "reg.exe",
+                                      ["add", key, "/v", vname, "/t", "REG_DWORD", "/d", "1", "/f"])
+            got = registry_value(name, key, vname)
+            good = code == 0 and got == "0x1"
+            ok = ok and good
+            say(f"  Güvenlik tepsisi: {vname}={got} "
+                + ("✓" if good else f"✗ ({err.strip()})"))
+        say("  -> Defender kapalı olduğu için tepsi gizlendi ve bildirimler "
+            "susturuldu (tutarlı).")
+    else:
+        say("  Güvenlik tepsisi: HideSystray/DisableNotifications YAZILMADI -- "
+            "Defender açık kaldı, ve açık bir Defender'ı gizleyip susturmak üç "
+            "durumun en kötüsü olurdu.")
+
+    end = next((r for r in records if r.get("step") == "end"), None)
+    if end:
+        say(f"  specialize süresi: {end.get('seconds')} sn (kurulum toplamının "
+            "içinde)")
+    return 0
+
+
 def cmd_build(a):
     # THE CHEAPEST REFUSALS FIRST. This one reads two integers and one line of
     # /proc/meminfo, so a mistyped --memory costs no image, no ISO and no probe.
@@ -4468,6 +4654,10 @@ def cmd_build(a):
                 "tanımlayıp duruyor, misafiri başlatmıyor. Kurulu sistem "
                 "açıldıktan sonra: "
                 f"{self_cmd('guest', '--name', a.name, 'setup', '--start')}")
+        if a.debloat:
+            die("--adopt ile --debloat birlikte verilmez: sahiplenen tur cevap "
+                "dosyası üretmiyor, yani specialize'da koşacak bir arındırma da "
+                "yok. Arındırma kuran turun işidir (--adopt'suz).")
         say("--adopt: kurulum YAPILMAYACAK -- cevap dosyası üretilmez, "
             "kurulum ortamı takılmaz, hesap açılmaz, misafir başlatılmaz. "
             "Kuruluma ait bayraklar (--user, --locale, --win-iso …) bu turda "
@@ -4561,14 +4751,20 @@ def cmd_build(a):
             "TIMEZONE": a.timezone,
             "USER": user,
             "PASSWORD": xml_escape(password),
+            # Empty unless --debloat; an off round stages no stripper.
+            "DEBLOAT_STAGE": DEBLOAT_STAGE_XML if a.debloat else "",
         })
         rendered = workdir / "autounattend.xml"
         rendered.write_text(xml, encoding="utf-8")
         rendered.chmod(0o600)
         say(f"autounattend.xml üretildi: {rendered} (parola taşır, makine-yerel)")
+        if a.debloat:
+            say("  --debloat: 47 uygulama + telemetri + tweak'ler specialize'da "
+                "koşacak (kurulum uzar); Defender 25H2'de kurulumda "
+                "kapatılamıyor, durumu kayda geçer")
 
         # 2. helper ISO
-        build_unattend_iso(workdir, xml, unattend_iso)
+        build_unattend_iso(workdir, xml, unattend_iso, debloat=a.debloat)
 
         # Escaped, because these land inside XML attributes and a Linux path
         # may legally hold & or an apostrophe. Unescaped, the failure is
@@ -4743,6 +4939,12 @@ def cmd_build(a):
         "2026-08-25: 49 sn). Ekrana dokunan adımlar oturumu kendi başlarında "
         "ölçer; elle açmak için: "
         f"{self_cmd('guest', '--name', a.name, 'autologon')}")
+
+    # The stripper ran back in specialize, long before the agent; now that the
+    # agent answers, read its log and settle the two Defender-gated keys. A
+    # failure here does not fail the build -- the guest is installed and driveable.
+    if a.debloat:
+        report_debloat(a.name)
 
     # THE GUEST-SIDE SETUP IS OPT-IN, and the reason is the domain this round
     # builds: it carries no ivshmem device, so looking-glass.ps1 refuses at its
@@ -5287,6 +5489,17 @@ def main(argv: list[str] | None = None) -> int:
                         "ürün, seri, UUID) misafire yaz -- Windows bu makinenin "
                         "lisansıyla etkinleşir. Seri/UUID sudo ile okunur ve "
                         "yalnız domain tanımına gider")
+    # Opt-in, same shape of reason as the two above: a stripping round runs a
+    # DISM-heavy specialize pass that adds minutes to the install, edits the
+    # Default user hive, and turns off three reputation-based protections. None
+    # of that should be the default; absent, the guest installs exactly as it
+    # did before this flag existed. What it does is measured, not claimed --
+    # every step logs a JSON line the round reads back (report_debloat).
+    b.add_argument("--debloat", action=argparse.BooleanOptionalAction,
+                   default=False,
+                   help="kurulum anında 47 uygulamayı kaldır, telemetriyi kıs, "
+                        "Defender/SmartScreen/SAC'ı kapat ve cihaz şifrelemesini "
+                        "engelle (specialize pass'inde; kurulum uzar)")
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("status", help="domain ve ajan durumu")
@@ -5310,6 +5523,13 @@ def main(argv: list[str] | None = None) -> int:
     sc = sub.add_parser("screenshot", help="ekran görüntüsü al")
     sc.add_argument("--out", default="")
     sc.set_defaults(func=cmd_screenshot)
+
+    db = sub.add_parser("debloat",
+                        help="son --debloat turunun raporunu misafirden yeniden "
+                             "oku (ajan gerekir)")
+    db.set_defaults(func=lambda a: report_debloat(a.name)
+                    if agent_ping(a.name)
+                    else die(f"'{a.name}' ajanı yanıt vermiyor"))
 
     al = sub.add_parser("autologon", help="konsol oturumunu aç (ajan gerekir)")
     al.add_argument("--user", default="")

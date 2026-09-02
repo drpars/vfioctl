@@ -169,6 +169,16 @@
         <AcceptEula>true</AcceptEula>
       </UserData>
 
+      <!-- No Defender arm rides here, and that is a MEASUREMENT. An earlier
+           version put a RunSynchronous in this component to edit the installed
+           SYSTEM hive offline — the generator's method, the one Tamper
+           Protection cannot object to. It ran (setupact.log, exit 0) but found
+           no hive on any volume: Setup's windowsPE RunSynchronous fires BEFORE
+           the image is applied, so there is nothing offline to edit yet
+           (2026-09-02, win11-test). The specialize arm cannot help either — by
+           then Tamper Protection is up and rejects the write. Defender stays on
+           at install on this architecture; debloat.ps1 records that rather than
+           pretending otherwise. -->
     </component>
   </settings>
 
@@ -201,6 +211,14 @@
           <Description>stage SetupComplete.cmd from the helper ISO</Description>
           <Path>cmd /c for %i in (D E F G H I) do @if exist %i:\vfioctl\setupcomplete.cmd copy /y %i:\vfioctl\setupcomplete.cmd C:\Windows\Setup\Scripts\SetupComplete.cmd</Path>
         </RunSynchronousCommand>
+        <!-- Orders 3 and 4, present only when the debloat flag is given: stage
+             debloat.ps1 off the helper ISO and run it here, in specialize,
+             before any user profile exists — which is where the AllUsers
+             provisioned removal belongs and where the generator runs the same
+             work. The command is wrapped so a PowerShell parse error cannot
+             return non-zero and halt Setup; the script logs its own failures
+             instead. -->
+        @@DEBLOAT_STAGE@@
       </RunSynchronous>
     </component>
   </settings>
