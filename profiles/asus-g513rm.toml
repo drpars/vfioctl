@@ -47,7 +47,18 @@ sysfs = "/sys/devices/platform/asus-nb-wmi/gpu_mux_mode"
 required = 1
 meaning = "Optimus -- dahili panel iGPU'da"
 
-# Expectations, not requirements. A kernel upgrade must not stop the tool on
-# the machine it was written for.
-[soft]
-kernel_flavour = "g14"
+# NO KERNEL EXPECTATION, AND THE ABSENCE IS MEASURED. This profile carried
+# `[soft] kernel_flavour = "g14"` until 2026-09-03. The expectation lost its
+# object rather than merely aging: [g14] has published nothing since
+# 2026-07-19 (re-measured 2026-09-03 -- the newest mtime in its whole listing
+# is that instant, while the same read of ogc.db came back same-day, so the
+# method does read fresh dates), linux-g14 7.1.4 was removed from this machine
+# on 2026-08-17, and [g14] is no longer in /etc/pacman.conf. What this tool
+# needs is independent of the kernel's name -- the VFIO/KVM CONFIG_* symbols
+# and a passing selftest -- and the ASUS patches the flavour stood in for are
+# measured directly by [mux] above, which is hard and carries its own third
+# state for "the attribute is gone". A permanently-lit soft warning is one the
+# reader learns to scroll past, which is what core/doctor.py's report() says in
+# as many words. The check stays: doctor still reads soft.get("kernel_flavour")
+# so a profile for another machine can set one, and a soft criterion still
+# lives above -- [dgpu] subsystem.
