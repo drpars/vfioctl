@@ -593,6 +593,29 @@ okundu, telemetri anahtarları Microsoft Learn'den doğrulandı.
 yazması **geri okunur**), tur sonunda `report_debloat` bunu ajanla okuyup
 özetler, ve `guest debloat` sonradan yeniden okur.
 
+**Ama geri okuma da yetmeyebilir, ve bunun bir emsali var: Başlat'ın
+sabitlenmiş ızgarası.** `ConfigureStartPins` doğru yola (`PolicyManager\current\
+device\Start`) doğru değerle (`{"pinnedList":[]}`) yazılıyordu, geri okuma
+`ok=True` diyordu, ve ızgara **yine dolu geliyordu** — üstelik döşemelerin bir
+kısmı aynı betiğin az önce kaldırdığı uygulamalara ait güdüklerdi. Yani rapor
+doğru, hüküm yanlıştı: *yazıldı* ile *işe yaradı* aynı cümle değil. Eksik olan
+`ConfigureStartPins_ProviderSet = 1` — PolicyManager'ın *"bu değeri bir sağlayıcı
+koydu"* işareti; onsuz değer, motorun sahiplenmediği bir alanda tek başına
+duruyor. Kaynağı üst akışın açık PR'ı (#411, *"not working on 26200.8521 and
+newer"*), ve **başkasının iddiası olduğu için ölçülene kadar damgalı durdu**:
+aynı misafir, aynı bayraklar, aynı imaj, tek fark o DWORD → 12 döşeme ↔ hiç
+sabitleme bölümü yok.
+
+**Şifreleme engelinin kapsamı ölçüldü, ve kapsam dar:** `PreventDeviceEncryption`
+yalnız **kip 2**'de bir şey yapar, çünkü şifrelemeyi tetikleyen şey diskin
+kendisidir. Altı kurulum turu, kollar kurulmuş: qcow2 misafir Secure Boot
+altında da, host SMBIOS kimliğiyle de hiç şifrelemiyor — dolayısıyla o
+misafirde alınmış hiçbir *"şifresiz"* okuması bu anahtar hakkında bilgi
+taşımaz, ve bir tur tam bu yüzden yanlış bir kanıt sanılmıştı. Fiziksel NVMe'de
+ise anahtarsız kurulum OOBE'de (+6 dk) clear key'li BitLocker doğuruyor,
+anahtar yazılı kurulum +17 dk'da hâlâ şifresiz; iki tur arasında adı konmuş tek
+fark anahtar. Kapsam: kol başına n=1, tek makine, tek imaj (25H2 26200.8875).
+
 **Defender'ı `--debloat` tek başına kapatamaz — ölçüldü, iki kol da işlemez.**
 windowsPE `RunSynchronous` imaj uygulanmadan **önce** koşuyor (`setupact.log`:
 exit 0, kovan yok); specialize'da canlı kovan **Tamper Protection**'a takılıyor

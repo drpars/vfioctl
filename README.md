@@ -218,6 +218,12 @@ SB     : anahtarlı | kayıt 2026-09-01 -- PK+KEK+db kurulu, SecureBootEnable a�
 > **root sondasıyla** bakın: `sudo blkid -p <bölüm>`. Yetkisiz düz `blkid`
 > diski sondalamaz, önbellekten `rc=0` ile eski bir cevap verebilir — bir kez
 > verdi (aynı bölüm, aynı dakika: `ntfs` ↔ `BitLocker`).
+>
+> **Hangi misafir şifreleniyor, ölçüldü:** yalnız **kip 2** (sistem diski
+> fiziksel NVMe). Orada `--debloat`'suz bir kurulum, kurulum bitişinden ~6 dk
+> sonra OOBE'de kendiliğinden BitLocker açıyor — koruyucusu **clear key**, yani
+> bugün PCR7 riski yok ama koruma da yok. qcow2 misafir Secure Boot altında da
+> şifrelemiyor. Riski kapatmanın yolu `--debloat` (yukarıda).
 
 **Host kimliği (SMBIOS): `--host-smbios`** (öntanımlı kapalı). Misafir
 öntanımlı olarak QEMU'nun tablolarını görür ve öyle kurulan bir Windows bu
@@ -278,12 +284,23 @@ sahiplen — kurmaz). Tamamı için `vfioctl guest build --help`.
 İkisi de öntanımlı kapalı, ve **ayrı bayraklar çünkü ayrı anlara yazıyorlar**.
 
 **`--debloat` specialize'da koşar** — çalışan Windows'un içinden: 47 önyüklü
-uygulamayı kaldırır, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz
-şifrelemesini engeller (`PreventDeviceEncryption`), özellik güncellemelerini
-erteler. Her adım misafirde
-`C:\Users\Public\vfioctl-debloat.jsonl`'e yazılır ve **her registry yazması geri
-okunur**; tur sonunda özetlenir, sonradan `vfioctl guest --name <ad> debloat`
-yeniden okur.
+uygulamayı kaldırır, **Başlat'ın sabitlenmiş ızgarasını boşaltır**, telemetriyi
+kısar, SmartScreen/SAC'ı kapatır, cihaz şifrelemesini engeller
+(`PreventDeviceEncryption`), özellik güncellemelerini erteler. Her adım
+misafirde `C:\Users\Public\vfioctl-debloat.jsonl`'e yazılır ve **her registry
+yazması geri okunur**; tur sonunda özetlenir, sonradan
+`vfioctl guest --name <ad> debloat` yeniden okur.
+
+> **Izgara neden ayrıca sayılıyor.** Bir uygulamayı kaldırmak sabitlemesini
+> kaldırmaz: döşeme *"Store'dan indir"* güdüğü olarak kalır, ve misafir her şey
+> silinmişken **el değmemiş görünür**. Bir tur bu yüzden yanlış okundu.
+>
+> **Şifreleme engeli yalnız kip 2'de bir şey ifade eder — ölçüldü.** qcow2
+> misafir Secure Boot altında da, host SMBIOS kimliğiyle de zaten hiç
+> şifrelemiyor; şifreleyen tek konfigürasyon fiziksel NVMe, ve orada
+> `--debloat`'suz bir kurulum OOBE'de (kurulum bitişinden ~6 dk sonra) clear
+> key'li BitLocker doğuruyor. Bayrakla kurulan aynı konfigürasyon +17 dk'da
+> hâlâ şifresiz.
 
 **`--disable-defender` kurucuyu değiştirir** — imajı Windows Setup değil vfioctl
 uygular (WinPE'de `diskpart` + `dism /Apply-Image` + `bcdboot`), sonra Defender'ı

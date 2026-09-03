@@ -35,11 +35,23 @@ Faz tablosu kapandıktan sonra `guest build`'e dört bayrak girdi; dördü de
 
 Gerekçeleri ve ölçüm dökümleri → [TASARIM.md](TASARIM.md), `build` bölümü.
 
+## Sonradan kapananlar
+
+- **`PreventDeviceEncryption` çalışıyor, ve şifrelemeyi tetikleyen şey diskin
+  kendisi** (2026-09-03, altı kurulum turu, kollar **kurulmuş**). qcow2 misafir
+  Secure Boot altında da, host SMBIOS kimliğiyle de **hiç şifrelemiyor** — yani
+  orada alınmış hiçbir *"şifresiz"* okuması anahtar hakkında bilgi taşımaz.
+  Şifreleyen tek konfigürasyon **kip 2** (fiziksel NVMe): anahtarsız kurulum
+  OOBE'de (+6 dk) clear key'li BitLocker doğuruyor, anahtar yazılı kurulum
+  **+17 dk'da hâlâ şifresiz**, ve iki tur arasında adı konmuş tek fark anahtar.
+  Kapsam: kol başına n=1, tek makine, tek imaj.
+- **Başlat'ın sabitlenmiş ızgarası artık gerçekten boşalıyor** (2026-09-03).
+  `ConfigureStartPins` tek başına yetmiyordu — değer bayt bayt doğru yazılıyor,
+  ızgara yine dolu geliyordu. Üst akışın açık PR'ındaki (#411, *"not working on
+  26200.8521 and newer"*) `ConfigureStartPins_ProviderSet` DWORD'ü eklendi ve
+  kurulmuş bir A/B ile ölçüldü.
+
 ## Açık
 
-- **`PreventDeviceEncryption`'ın ayıran kolu ölçülmedi.** `--debloat` anahtarı
-  yazıyor ve `--disable-defender`'lı kurulumda disk şifrelenmemiş görünüyor, ama
-  iki kol **bulunmuş**, kurulmuş değil: ayıran tur `win11-test`'i *yalnız*
-  `--secure-boot` ile kurmak, ve BitLocker'ı kurulumdan **6+ dk sonra** okumak.
 - **İki *tanımlı* domain aynı denetleyiciyi isteyebilir.**
   `guard_exclusive_devices` yalnız **koşan** domain'lere bakıyor.
