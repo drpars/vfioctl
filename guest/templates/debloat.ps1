@@ -470,10 +470,25 @@ function Invoke-Tweaks {
     # area. Whether that registration is what is missing was NOT measured --
     # what was observed is only its absence.
     #
-    # THE WRITE STAYS FOR NOW, because it is harmless and it verifies; the
-    # replacement is a decision, not a fix. Three candidates, none measured:
-    # register the area under providers, place start2.bin directly, or drop the
-    # lever. Two things remain known from before: the sibling path
+    # WE ARE NOT ALONE IN THIS, AND UPSTREAM HAS A ONE-LINE CANDIDATE. Reading
+    # upstream settled that the copy here is faithful -- resource/SetStartPins.ps1
+    # writes this path, this value, with Set-ItemProperty, invoked from
+    # SpecializeScript.InvokeFile, i.e. the same pass. Nothing was left out. What
+    # upstream also has is PR #411, "Fix start menu pins not working on
+    # 26200.8521 and newer", open and mergeable, adding one value next to it:
+    # ConfigureStartPins_ProviderSet = 1 (DWORD). The image measured above is
+    # 26200.8875, past that boundary. That suffix is PolicyManager's marker that
+    # a provider set the policy, which is the same gap the observation above ran
+    # into from the other side.
+    #
+    # OLCUM-BEKLIYOR: the _ProviderSet line below is SOMEONE ELSE'S claim, read
+    # from an unmerged PR and not measured on this machine. It is written the
+    # cheap way -- through Set-Reg, so it carries a readback and shows up in the
+    # write count -- and the next --debloat install round settles whether the
+    # grid finally comes up empty. If it does not, the lever goes: a policy that
+    # reports ok=True and changes nothing is worse than no policy.
+    #
+    # Two things remain known from before: the sibling path
     # HKLM\Software\Policies\Microsoft\Windows\Explorer\ConfigureStartPins is
     # NOT the one Start reads (written live, Explorer restarted, pins stayed),
     # and this is a provisioning-time lever -- applied to a profile that
@@ -486,6 +501,8 @@ function Invoke-Tweaks {
     $spGot = (Get-ItemProperty -LiteralPath $spKey -Name 'ConfigureStartPins' -ErrorAction SilentlyContinue).ConfigureStartPins
     Emit ([ordered]@{ step = 'reg'; group = 'startpins'; key = $spKey; name = 'ConfigureStartPins';
         type = 'REG_SZ'; want = $spWant; got = $spGot; rc = 0; ok = ($spGot -ceq $spWant) })
+    # The DWORD has no quotes, so it goes through Set-Reg and keeps the readback.
+    Set-Reg -Group 'startpins' -Key 'HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Start' -Name 'ConfigureStartPins_ProviderSet' -Data 1 | Out-Null
     # Edge: kept, quieted.
     Set-Reg -Group 'edge' -Key 'HKLM\Software\Policies\Microsoft\Edge' -Name 'HideFirstRunExperience' -Data 1 | Out-Null
     Set-Reg -Group 'edge' -Key 'HKLM\Software\Policies\Microsoft\Edge\Recommended' -Name 'BackgroundModeEnabled' -Data 0 | Out-Null

@@ -4805,8 +4805,20 @@ def cmd_build(a):
     # place for --password-file to live. An adopting round asks for none of it:
     # the system on the drive brought its own accounts, and inventing one here
     # would be a claim about a guest this tool has never booted.
+    # WHY THESE TWO ASK isatty() FIRST. input() and getpass() on a channel with
+    # no terminal do not prompt -- they raise EOFError, and the round dies on a
+    # traceback before it has done anything. Measured 2026-09-03: an unattended
+    # invocation without --user died exactly that way, twice, and the command
+    # lines this project had written down for its own rounds turned out not to
+    # be runnable as written. The refusal below is the shape this file already
+    # uses everywhere else a question cannot be asked (selftest's --yes gate,
+    # the unattended-address gate above): say what is missing, print the line
+    # that supplies it, and exit non-zero.
     user = password = ""
     if not adopt:
+        if not a.user and not sys.stdin.isatty():
+            die(f"kullanıcı adı sorulacak bir terminal yok. Bayrakla verin: "
+                f"{self_cmd(*redacted_argv(), '--user', '<ad>')}")
         user = a.user or input("misafir kullanıcı adı: ").strip()
         if not user:
             die("kullanıcı adı boş olamaz")
@@ -4816,6 +4828,9 @@ def cmd_build(a):
         if a.password_file:
             password = Path(a.password_file).read_text(encoding="utf-8").strip()
         else:
+            if not a.password and not sys.stdin.isatty():
+                die(f"parola sorulacak bir terminal yok. Dosyadan okutun: "
+                    f"{self_cmd(*redacted_argv(), '--password-file', '<yol>')}")
             password = a.password or getpass.getpass("misafir parolası: ")
         if not password:
             die("parola boş olamaz")
@@ -5281,6 +5296,16 @@ def cmd_autologon(a):
     """
     if not agent_ping(a.name):
         die(f"'{a.name}' ajanı yanıt vermiyor")
+    # Same gate as cmd_build's, and for the same measured reason: this
+    # subcommand is reached most often from an unattended channel, where
+    # input() raises instead of prompting.
+    if not sys.stdin.isatty():
+        if not a.user:
+            die(f"kullanıcı adı sorulacak bir terminal yok. Bayrakla verin: "
+                f"{self_cmd(*redacted_argv(), '--user', '<ad>')}")
+        if not (a.password or a.password_file):
+            die(f"parola sorulacak bir terminal yok. Dosyadan okutun: "
+                f"{self_cmd(*redacted_argv(), '--password-file', '<yol>')}")
     user = a.user or input("misafir kullanıcı adı: ").strip()
     password = (Path(a.password_file).read_text(encoding="utf-8").strip()
                 if a.password_file else
