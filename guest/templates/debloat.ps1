@@ -452,14 +452,32 @@ function Invoke-Tweaks {
     # for this one value and that is why. Readback stays, because the whole
     # point of Set-Reg is the readback and this path must not lose it.
     #
-    # OLCUM-BEKLIYOR: the path and the JSON are upstream's
-    # (resource/SetStartPins.ps1, EmptyStartPinsSettings) and are read from
-    # source, not measured here -- the next install round settles whether the
-    # pins actually come up empty. Two things are already known: the sibling
-    # path HKLM\Software\Policies\Microsoft\Windows\Explorer\ConfigureStartPins
-    # is NOT the one Start reads (written live, Explorer restarted, pins
-    # stayed), and this is a provisioning-time lever -- applied to a profile
-    # that already exists it changes nothing, which is why upstream runs it in
+    # MEASURED 2026-09-03, AND IT DOES NOT WORK. The stamp that stood here
+    # asked the next install round whether the pins come up empty. That round
+    # ran (win11-test, --secure-boot --debloat --disable-defender, fresh
+    # install, 6m21s rc=0) and the answer is no: the value landed byte for byte
+    # ($spGot -ceq $spWant came back True, so reg.exe's quote-eating is not in
+    # play), specialize wrote it BEFORE the profile existed (C:\Users\pars
+    # created 11:08:12, after the pass), and Start still came up with twelve
+    # tiles -- among them XBOX and Clock, both uninstalled by this very script.
+    # So the readback below reports ok=True for a policy that changes nothing,
+    # which is the one thing a reader has to know before trusting that line.
+    #
+    # WHAT WAS SEEN NEXT TO IT, AND IS NOT A MECHANISM CLAIM. Under
+    # PolicyManager\current\device there are two areas: knobs, holding 98
+    # values Windows put there, and Start, holding only this one value. None of
+    # the seven enrollments under PolicyManager\providers registers a Start
+    # area. Whether that registration is what is missing was NOT measured --
+    # what was observed is only its absence.
+    #
+    # THE WRITE STAYS FOR NOW, because it is harmless and it verifies; the
+    # replacement is a decision, not a fix. Three candidates, none measured:
+    # register the area under providers, place start2.bin directly, or drop the
+    # lever. Two things remain known from before: the sibling path
+    # HKLM\Software\Policies\Microsoft\Windows\Explorer\ConfigureStartPins is
+    # NOT the one Start reads (written live, Explorer restarted, pins stayed),
+    # and this is a provisioning-time lever -- applied to a profile that
+    # already exists it changes nothing, which is why upstream runs it in
     # specialize and so do we.
     $spKey = 'Registry::HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Start'
     $spWant = '{"pinnedList":[]}'
