@@ -167,7 +167,12 @@ function Get-ServiceStart([string]$Name) {
 # the catalog: selector -> AppliesTo, read from resource/Bloatware.json.
 #
 # NOT the whole file, and the word "verbatim" used to stand here and was wrong
-# (measured 2026-09-03: upstream carries 75 selectors, this catalog 51). What is
+# (measured 2026-09-03: upstream carries 75 selectors, this catalog 63 --
+# 46 packages + 15 capabilities + 2 features). NEITHER NUMBER IS MAINTAINED BY
+# HAND: the catalog's own is what the run reports, and both are one command
+# apart -- `grep -c "^    '"` over each of the three tables below. A count
+# written into prose froze here once already, on the same day it was measured,
+# because selectors were added after it. What is
 # left out is left out on purpose -- Calculator, Store, Terminal, Snipping Tool,
 # OpenSSH, Remote Desktop, Maps, Media Features, classic Notepad are things a
 # guest is likelier to want than not. Selector strings themselves stay verbatim;

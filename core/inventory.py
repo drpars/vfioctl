@@ -401,8 +401,27 @@ def pci_items(machine: probe.Machine, p: Profile | None, claims: StorageClaims,
             verdict = REFUSE
             reasons.append("IOMMU grubu yok — devir birimi oluşturamaz")
 
-        # 2. Storage the host is standing on. K14's hard protection, in place
-        #    before anything exists that could hand a disk over.
+        # 2. Storage: which disk this is, and whether the host is standing on
+        #    it. K14's hard protection, in place before anything exists that
+        #    could hand a disk over.
+        #
+        #    THE IDENTITY IS PRINTED FOR CANDIDATES TOO, and that is the point.
+        #    Mode 2 takes `--system-nvme <address>` and repartitions whatever
+        #    it finds there, while the confirmation it prints names the disk by
+        #    model and serial -- so the row a reader picks the address FROM has
+        #    to carry the same identity, or the two can only be compared after
+        #    the disk is already gone. A refused row gets it as well: "the host
+        #    is standing on it" is the reason, the model is the receipt.
+        #
+        #    It goes quiet once the controller sits on vfio-pci: the nvme node
+        #    is gone then, and no name is the honest answer rather than a
+        #    remembered one.
+        if device.pci_class.startswith(probe.CLASS_NVME):
+            ident = probe.nvme_identity(device.address)
+            label = " ".join(x for x in (ident.model, ident.serial) if x)
+            if label:
+                reasons.append("disk: " + label)
+
         storage = claims.of(device.address)
         if storage:
             verdict = REFUSE

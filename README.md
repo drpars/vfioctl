@@ -62,11 +62,60 @@ git config core.hooksPath .githooks
 
 ## Kullanım — sıfırdan çalışan bir misafire
 
-Aşağıdaki sıra bu makinede **uçtan uca koşuldu ve geçti** (2026-08-19; kip 2 +
-`--secure-boot` + `--host-smbios` ile yeniden, 2026-09-02). Örnek domain adı
-`win11-nvme`; kendi adınızı `--name` ile verirsiniz.
+Bu bölüm **tek bir yolu** baştan sona anlatır: boş bir NVMe'den başlayıp,
+ekran kartı devredilmiş, Secure Boot altında açılan, lisanslı ve arındırılmış
+bir Windows misafirine varmak. Hiç vfioctl kullanmamış biri sırayı yukarıdan
+aşağı izleyerek bitirebilir — her adım ne yazacağını, **ne göreceğini** ve
+nerede durması gerektiğini söyler.
 
-Toplam süre: kurulum ~8 dk (gözetimsiz), misafir tarafı ~7–10 dk.
+Örnek domain adı `win11-nvme`, örnek misafir kullanıcısı `pars`; ikisi de
+sizin seçiminiz (`--name`, `--user`).
+
+**Kurulan konfigürasyon:**
+
+| Ne | Nasıl | Ne kazandırıyor |
+|---|---|---|
+| sistem diski | fiziksel NVMe denetleyicisi (**kip 2**) | misafir diski yerli NVMe olarak görür, bölümlemeyi kendi yapar |
+| boyut | `--memory 12288` · `--vcpu 8` (öntanım) | aralığı makineye göre `doctor` yazar |
+| firmware | `--secure-boot` | misafir zorlayıcı Secure Boot altında açılır |
+| kimlik | `--host-smbios` | Windows bu makinenin dijital lisansıyla etkinleşir |
+| arındırma | `--debloat` + `--disable-defender` | önyüklü uygulamalar, telemetri, cihaz şifrelemesi, Defender |
+| ekran kartı | `passthrough` + `setup` | dGPU misafire geçer, host iGPU'da kalır |
+
+**Bu makinede ölçülen süre** (2026-09-03): kurulum turu **6 dk 15 sn**
+gözetimsiz, misafir tarafı **8 dk 11 sn**; aradaki adımlar saniyeler sürer.
+Disk silme buna dahil değil (bu denetleyicide birkaç saniye).
+
+> **Klavyenin başında olmanız gereken iki an var, gerisi gözetimsiz.**
+> **(1)** 5. adımın ilk saniyesinde `sudo` grafik onay penceresi açılır ve
+> **60 sn** sonra dolar; cevaplanmazsa tur **hiçbir şey yazmadan** durur ve
+> disk el değmeden kalır. **(2)** 9. adım düz bir VT'den koşulur — sebebi
+> orada yazılı.
+
+**Kip 1'i (sistem diski bir qcow2 imajı) arıyorsanız** değişen tek şey 5.
+adımın komut satırıdır: 4. adım düşer, gerisi birebir aynı sırayla yürür.
+Farkı 5. adımın sonunda duruyor.
+
+### 0. Elinizde ne olmalı
+
+Başlamadan önce üç şey:
+
+- **Windows 11 kurulum ISO'su.** Bu makinede ölçülen medya `tr-TR` 25H2'dir.
+- **Kaybetmeye razı olduğunuz bir NVMe diski.** 4. adım onu **siler**; 5. adım
+  zaten baştan bölümlüyor. Boot diskiniz olmadığından emin olun — 3. adım
+  hangisinin hangisi olduğunu model ve seri numarasıyla söyler.
+- **Misafirin parolası bir dosyada.** Komut satırına yazılmaz, `ps` çıktısına
+  düşmesin:
+
+  ```sh
+  mkdir -p ~/.images
+  (umask 077; cat > ~/.images/win11-nvme.pass)   # parolayı yaz, Ctrl+D ile bitir
+  ```
+
+  `umask 077` dosyayı doğuşundan `0600` yapar, ve parola `cat`'in girdisinden
+  geçtiği için **kabuk geçmişine düşmez**. Dosyayı hiç istemiyorsanız 5.
+  adımda `--password-file`'ı atlayın: araç parolayı sorar (ama o zaman tur
+  gözetimsiz değildir).
 
 ### 1. Bu makine uygun mu
 
@@ -124,52 +173,154 @@ PCI ve USB cihazlarını, her birinin **host'a bedeliyle** listeler. Yalnızca
 rapordur, hiçbir şey uygulamaz. İşaretler: `✓` ölçülen bedel yok · `!` bedeli
 var, yine de devredilir · `✗` reddedilir.
 
-Sistem diskini fiziksel bir NVMe yapacaksanız (aşağıda kip 2) denetleyicinin
-PCI adresini buradan alırsınız — ör. `0000:02:00.0`.
+Sistem diski olacak denetleyicinin PCI adresini buradan alırsınız. NVMe
+satırları kimliği de taşır, çünkü 5. adım o adreste **ne bulursa onu**
+bölümlüyor ve onayında diski model + seriyle adlandırıyor — seçtiğiniz satır
+aynı kimliği taşımazsa iki cümleyi ancak disk gittikten sonra
+karşılaştırabilirsiniz:
+
+```
+  ✓ 0000:02:00.0  c0a9:540a  grup 15  nvme
+      NVMe depolama
+      disk: CT1000P3PSSD8 2306E6A91DBB
+  ✗ 0000:05:00.0  1e0f:0033  grup 18  nvme
+      NVMe depolama
+      disk: KIOXIA-EXCERIA PLUS G4 SSD 4FFKF07TZ2V4
+      host'un depolaması: nvme0n1p1 → /efi (bağlı, fstab); nvme0n1p2 → / (bağlı, fstab)
+```
+
+Kimlik satırı denetleyici `vfio-pci`'ye geçtiğinde **susar** — okunacak `nvme`
+düğümü kalmaz, ve isim vermemek hatırlanmış bir isim vermekten dürüsttür.
 
 > **⚠ `✓` "boş" demek değildir.** Araç disk **içeriğini hiç okumaz**; veri dolu
 > ama bağlı olmayan bir disk de `✓` alır. Kip 2'nin `EVET` onayı tam da bu
 > yüzden var. → [inventory](docs/TASARIM.md#inventory--devir-birimi-retuyarı-işaret-kuralı)
 
-### 4. Misafiri kur
+### 4. Diski sıfırla
 
-Önce parola dosyası — komut satırına yazılmaz, `ps` çıktısına düşmesin:
+**Bu adım vfioctl'in işi değil, sizin adımınız** — ve bilerek: "sil" komutu
+yalnız imzayı mı, namespace'i mi, yoksa biçimlendirmeyi mi kastettiğinize göre
+başka başka şeyler demek. 5. adım diski zaten baştan bölümlüyor, yani sıfırlama
+**zorunlu değil**; üstünde eski bir Windows, BitLocker meta verisi ya da tanımadığınız
+bölümler varsa temiz bir sayfayla başlamak teşhisi kolaylaştırır.
+
+Aşağıdaki yol **bu denetleyicide ölçüldü**. Önce ne desteklediğini sorun:
 
 ```sh
-mkdir -p ~/.images
-(umask 077; cat > ~/.images/win11-nvme.pass)   # parolayı yaz, Ctrl+D ile bitir
+sudo nvme id-ctrl /dev/nvme1 | grep -E '^(sn|mn|fna|oacs)'
 ```
 
-`umask 077` dosyayı doğuşundan 0600 yapar, ve parola `cat`'in girdisinden
-geçtiği için **kabuk geçmişine düşmez**. Dosyayı hiç istemiyorsanız
-`--password-file`'ı atlayın: araç parolayı sorar.
-
-Sonra tek komut. **İki kip var ve birbirini dışlarlar** — değişen tek şey bu
-satır, gerisi (`passthrough`, `setup`, `status`, `clean`) ikisinde de aynı:
+`fna`'nın 2. biti (`0x4`) kriptografik silmenin desteklendiğini söyler. Bu
+diskte `fna = 0x1`, yani **desteklenmiyor** — `--ses 2` reddedilir, kalan yol
+`--ses 1` (User Data Erase):
 
 ```sh
-# Kip 1 — sistem diski bir qcow2 imajı
-vfioctl guest --name win11-nvme --disk ~/.images/win11-nvme.qcow2 build \
-  --size 64G --memory 8192 --vcpu 8 \
-  --win-iso ~/İndirilenler/win11.iso \
-  --user pars --password-file ~/.images/win11-nvme.pass
+sudo nvme format /dev/nvme1 --ses 1 --force
+```
 
-# Kip 2 — sistem diski fiziksel bir NVMe denetleyicisi (adres: adım 3)
+> **⚠ Hedefi denetleyiciden doğrulayın, `lsblk`'in numarasından değil.** `nvmeN`
+> numarası keşif sırasına göre dağıtılır ve disk eklenince kayar. Bağlayıcı
+> eşleme sysfs'te:
+>
+> ```sh
+> for c in /sys/class/nvme/nvme*; do
+>   printf '%s  pci=%s  %s %s\n' "$(basename $c)" \
+>     "$(basename $(readlink -f $c/device))" "$(cat $c/model)" "$(cat $c/serial)"
+> done
+> ```
+>
+> 3. adımın verdiği PCI adresi burada hangi `nvmeN`'e düşüyorsa hedef odur.
+
+Silme bittikten sonra **iki şey** yapılır:
+
+```sh
+sudo blkid -p /dev/nvme1        # rc=2 ve çıktı yok = imza kalmadı
+sudo blockdev --rereadpt /dev/nvme1
+```
+
+**İkincisi atlanmaz.** Format medyayı siler ama çekirdeğin bölüm tablosu
+**bayat kalır**: `lsblk` silinmiş bölümleri göstermeye devam eder ve silme
+başarısız olmuş gibi görünür. `--rereadpt`'ten sonra disk tek satıra iner.
+
+`blkid`'i **root olarak** çağırın: yetkisiz `blkid` diski sondalamaz,
+`/run/blkid/blkid.tab` önbelleğinden `rc=0` ile eski bir cevap verir — bir kez
+verdi (aynı bölüm, aynı dakika: `ntfs` ↔ `BitLocker`). `-p` yetkisiz koşuda
+**rc=2 + "Erişim engellendi"** ile açıkça düşer, temiz bir olumsuz üretmez.
+
+### 5. Misafiri kur
+
+Bu bölümün kurduğu tur **tek komuttur** — adres 3. adımdan, parola dosyası 0.
+adımdan gelir:
+
+```sh
 vfioctl guest --name win11-nvme build \
   --system-nvme 0000:02:00.0 \
-  --memory 8192 --vcpu 8 \
+  --memory 12288 \
+  --secure-boot --host-smbios --debloat --disable-defender \
   --win-iso ~/İndirilenler/win11.iso \
   --user pars --password-file ~/.images/win11-nvme.pass \
   --confirm-wipe
 ```
 
-Gözetimsiz koşar: cevap dosyasını üretir, domain'i tanımlar, Windows'u kurar,
-virtio sürücülerini ve qemu-guest-agent'ı yerleştirir. Bu makinede ölçüldü —
-kip 1 **7 dk 33 sn**, kip 2 **8 dk 8 sn**, kip 2 + dört bayrak **6 dk 49 sn**
-(2026-09-03), elle adım yok.
+Gerisi gözetimsizdir: cevap dosyasını üretir, domain'i tanımlar, Secure Boot
+anahtarlarını varstore'a kurar, Windows'u kurar, virtio sürücülerini ve
+qemu-guest-agent'ı yerleştirir, misafiri arındırır, Defender'ı kapatır.
 
-Bayrakların tamamı aşağıda; **hiçbiri zorunlu değil**, örnekteki `--memory` /
-`--vcpu` de öntanımlı değerleridir.
+**Turun içindeki sıra sabittir ve size yalnız ilk saniyede ihtiyacı var:**
+`sudo cat` (seri + UUID) → diskin geri okuması → tanım → SMBIOS geri okuması →
+Secure Boot anahtarları → ilk başlatma. `sudo` penceresi cevaplanmadan
+**hiçbir şey yazılmaz** ve disk el değmeden kalır.
+
+**Ne göreceksiniz.** Bu makinede ölçülen tur — **6 dk 15 sn, rc=0**
+(2026-09-03, `r106.g78c5488-1`, tr-TR 25H2 medyası). Kırpılmış hâli:
+
+```
+[19:19:05] boyut: 12288 MiB RAM (üst sınır 23711; host'a 15519 MiB kalıyor) · 8 / 16 işlemci
+[19:19:05] $ sudo cat /sys/class/dmi/id/product_serial /sys/class/dmi/id/product_uuid
+[19:19:09] sistem diski olacak: CT1000P3PSSD8 2306E6A91DBB (c0a9:540a) @ 0000:02:00.0
+[19:19:09]   BU TUR O DİSKE KURAR: cevap dosyası DiskID 0'ı baştan bölümlüyor, üstünde ne varsa gider.
+[19:19:10] Secure Boot kuruldu: PK+KEK+db kurulu, SecureBootEnable açık
+[19:19:12] CD istemi için 15 sn ENTER gönderiliyor
+[19:19:27] ajan bekleniyor (en fazla 45 dk) -- her 2 dk'da ekran görüntüsü
+[19:24:25] ajan yanıt verdi -- 4 dk 58 sn
+[19:25:08] TUR GEÇTİ -- ajan ulaşılabilir, konsol oturumu şu an açık, autologon yeniden yazıldı.
+[19:25:10] ===== debloat raporu: win11-nvme
+[19:25:10]   kaldırma: 63 adım -- 38 removed, 0 not removed, 25 not installed
+[19:25:10]   registry: 71 yazma, 71 doğrulandı, 0 tutmadı
+[19:25:12]   specialize süresi: 66 sn (kurulum toplamının içinde)
+[19:25:14]     PE | --- diskpart / --- apply / --- bcdboot
+[19:25:20]     NOW | açılışta WinDefend Start=0x4 servis=1/4 tamper=False -> Defender KAPALI
+[19:25:20]   sıradaki: vfioctl guest --name win11-nvme setup
+```
+
+**Okumanın anahtarı iki satır.** `0 not removed` — seçicilerin hiçbiri
+denenip başarısız olmadı; `25 not installed` bir kusur **değil**, o paketler bu
+25H2 imajında zaten yok. Ve `registry: 71 yazma, 71 doğrulandı` — her yazma
+geri okundu.
+
+Bittiğinde misafir **koşuyor** bırakılır. Durumu tek komutla doğrulayın:
+
+```sh
+vfioctl guest --name win11-nvme status
+```
+
+Bu turda dönen hâli — üç satır da bu bölümün üç bayrağının kanıtıdır:
+
+```
+domain : win11-nvme -> running
+SB     : anahtarlı | kayıt 2026-09-03 -- PK+KEK+db kurulu, SecureBootEnable açık
+SMBIOS : ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM | BIOS G513RM.327 | seri …XXXX UUID …XXXX -- host'la eşleşiyor
+         misafir: ASUSTeK COMPUTER INC. ROG Strix G513RM_G513RM, BIOS G513RM.327 -- tanımla eşleşiyor
+         lisans : etkin (LicenseStatus=1: etkin; Windows(R), Professional edition)
+ajan   : yanıt veriyor
+LG     : istemci B7 | misafir ?  (karşılaştırılamadı)
+```
+
+`LG` satırının misafir yarısı burada **`?`** olmalı — Looking Glass'ın misafir
+yarısını 9. adım kuruyor. Şimdi dolu olması beklenmez.
+
+**Bayrakların hiçbiri zorunlu değil** ve öntanımları kapalıdır; ne yaptıkları
+ve ölçümleri aşağıda tek tek yazılı.
 
 > **⚠ Kip 2 diski baştan bölümlüyor.** Komut diski **model + seri** ile yazar ve
 > `EVET` yazmanızı bekler; `--confirm-wipe` o soruyu geçer. Terminal yoksa tur
@@ -274,19 +425,32 @@ Bellekte üst sınır **red**, işlemcide **uyarı** — ayrımın sebebi ve öl
 tavanın nereden geldiği, ve aracın neden sizin yerinize bir sayı önermediği
 → [TASARIM.md](docs/TASARIM.md), `--memory` ve `--vcpu` bölümü.
 
+> **⚠ Büyük misafir, host'un hazırda bekletilmesini kapatır.** Misafir belleği
+> **pinlenir** — 4 GiB'lik bir misafirde `VmLck` ≈ 4,12 GiB ölçüldü
+> (2026-08-18, bu makine, kart devredilmişken), yani
+> tanımlının tamamı. Pinli sayfa hem hazırda bekletme için "gerekene" eklenir
+> hem "mevcuttan" düşer, o yüzden marj misafir RAM'inin her +1 GiB'inde ~2 GiB
+> kapanır (ölçüldü: 4 GiB misafirle marj 2,18 GiB, misafirsiz 8,59 GiB).
+> Bu bölümün seçtiği **12288 MiB, misafir koşarken host'u hazırda bekletme
+> yolunu kapatır**; sınır swap değil RAM'dir, swap büyütmek açmaz. Misafir
+> kapalıyken kısıt yok, ve kart devri etkilenmiyor.
+
 Diğerleri: `--size` (qcow2 boyu, öntanımlı 64G, yalnız kip 1), `--locale`
 (öntanımlı `tr-TR`), `--timezone`, `--virtio-iso`, `--force` (tanımlıysa önce
-temizle), `--setup` (tur bitince adım 8'i de koş), `--adopt` (kurulu bir diski
+temizle), `--setup` (tur bitince adım 9'u da koş), `--adopt` (kurulu bir diski
 sahiplen — kurmaz). Tamamı için `vfioctl guest build --help`.
 
 #### Misafiri arındırmak: `--debloat` ve `--disable-defender`
 
 İkisi de öntanımlı kapalı, ve **ayrı bayraklar çünkü ayrı anlara yazıyorlar**.
 
-**`--debloat` specialize'da koşar** — çalışan Windows'un içinden: 47 önyüklü
-uygulamayı kaldırır, **Başlat'ın sabitlenmiş ızgarasını boşaltır**, telemetriyi
-kısar, SmartScreen/SAC'ı kapatır, cihaz şifrelemesini engeller
-(`PreventDeviceEncryption`), özellik güncellemelerini erteler. Her adım
+**`--debloat` specialize'da koşar** — çalışan Windows'un içinden: önyüklü
+uygulamaları bir katalogdan kaldırır, **Başlat'ın sabitlenmiş ızgarasını
+boşaltır**, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz şifrelemesini
+engeller (`PreventDeviceEncryption`), özellik güncellemelerini erteler.
+Kataloğun bugünkü boyunu **turun kendi raporu basar** (5. adımda: 46 paket +
+15 capability + 2 feature = 63 adım); buraya bir sayı yazılmıyor, çünkü bir
+kez yazıldı ve seçici eklenince altı ayrı yerde dondu. Her adım
 misafirde `C:\Users\Public\vfioctl-debloat.jsonl`'e yazılır ve **her registry
 yazması geri okunur**; tur sonunda özetlenir, sonradan
 `vfioctl guest --name <ad> debloat` yeniden okur.
@@ -331,32 +495,44 @@ sistemdeki `WinDefend` servisi — "kapalı" ancak ikisi birden söylüyorsa yaz
 bayrak birlikte); mekanizma, ölçümler ve süre karşılaştırması
 → [TASARIM.md](docs/TASARIM.md), `--debloat` ve `--disable-defender` bölümü.
 
-#### Dördü birlikte — bu makinede koşulan tam tur (2026-09-03)
+#### Kip 1 farkı — sistem diski bir qcow2 imajı
 
-Günlük misafiri kurarken dört bayrak aynı turda koşar:
+Bu bölümün geri kalanı ikisinde de aynıdır; değişen yalnız bu komut. 4. adım
+(disk silme) düşer, `--confirm-wipe` gerekmez, `--size` **yalnız burada**
+geçerlidir:
 
 ```sh
-vfioctl guest --name win11-nvme build \
-  --system-nvme 0000:02:00.0 \
+vfioctl guest --name win11-nvme --disk ~/.images/win11-nvme.qcow2 build \
+  --size 64G --memory 12288 \
   --secure-boot --host-smbios --debloat --disable-defender \
   --win-iso ~/İndirilenler/win11.iso \
-  --user pars --password-file ~/.images/win11-nvme.pass \
-  --confirm-wipe
+  --user pars --password-file ~/.images/win11-nvme.pass
 ```
 
-Turun içindeki sıra sabit: `sudo cat` (seri + UUID) → diskin geri okuması →
-tanım → SMBIOS geri okuması → anahtar kurulumu → ilk başlatma. **`sudo` sorusu
-turun ilk saniyelerinde gelir**, grafik onay penceresi 60 sn sonra dolar, ve
-cevaplanmadan hiçbir şey yazılmaz — makinenin başında değilseniz tur orada
-durur ve **disk el değmeden kalır**.
+**İki kip birbirini dışlar:** `--system-nvme` ile `--disk`/`--size` aynı
+satırda verilmez.
 
-Ölçüldü: **6 dk 49 sn** rc=0, ajan 4 dk 38 sn'de; misafir zorlayıcı Secure Boot
-altında açıldı, **ilk açılışta lisanslı** (`LicenseStatus=1`), Defender iki
-bağımsız kanalda da kapalı. Bayraksız aynı tur 8 dk 34 sn sürüyordu — dördü
-birlikte **kısaltıyor**, çünkü `--disable-defender`'ın `dism /Apply-Image` yolu
-Setup'ın kendi imaj uygulamasından hızlı.
+`--debloat`'ın cihaz şifrelemesi engeli kip 1'de bir şey ifade **etmez** —
+ölçüldü: qcow2 misafir Secure Boot altında da, host SMBIOS kimliğiyle de hiç
+şifrelemiyor. Öteki üç bayrak iki kipte de aynı işi yapar.
 
-### 5. Kurulum ortamını çıkar
+#### Ölçülen süreler
+
+Hepsi bu makinede, elle adım olmadan:
+
+| Tur | Süre |
+|---|---|
+| kip 2 + dört bayrak, `--memory 12288` (2026-09-03) | **6 dk 15 sn** |
+| kip 2 + dört bayrak, öntanım bellek (2026-09-03) | 6 dk 49 sn |
+| kip 2, bayraksız | 8 dk 34 sn |
+| kip 2, ilk ölçüm | 8 dk 8 sn |
+| kip 1, bayraksız | 7 dk 33 sn |
+
+**Dört bayrak turu kısaltıyor**, uzatmıyor: `--debloat`'ın specialize'ı ~66 sn
+ekliyor ama `--disable-defender`'ın `dism /Apply-Image` yolu Windows Setup'ın
+kendi imaj uygulamasından hızlı. Her satır n=1.
+
+### 6. Kurulum ortamını çıkar
 
 Misafiri kapatın, sonra:
 
@@ -379,14 +555,22 @@ ISO'lar yerinde durur.
 Domain **kapalı** olmalı ve **bu aracın işaretini** taşımalı — `build`'in
 tanımlamadığı bir domain'e dokunmaz.
 
-### 6. Konsol oturumunu aç
+### 7. Konsol oturumunu aç
 
 ```sh
 virsh -c qemu:///system start win11-nvme
-# ajan cevap verene kadar bekleyin: vfioctl guest --name win11-nvme status
+
+# ajan hazır olana kadar bekleyin -- bu makinede 8 sn sürdü
+until virsh -c qemu:///system qemu-agent-command win11-nvme \
+        '{"execute":"guest-ping"}' >/dev/null 2>&1; do sleep 2; done
+
 vfioctl guest --name win11-nvme autologon \
   --user pars --password-file ~/.images/win11-nvme.pass
 ```
+
+Bekleme döngüsü ölçüt olarak **ajanın kendi cevabını** kullanır; `virsh start`
+işi zamanlar, yapmaz — çıkışı 0 döndüğünde misafir henüz açılmamıştır.
+`autologon` ajan gelmeden çağrılırsa *"ajanı yanıt vermiyor"* der ve düşer.
 
 **Bu adım da atlanmaz, ve sebebi Windows'tur:** 11 25H2'nin OOBE temizliği bir
 sonraki oturum kapanışında yeniden koşuyor ve `AutoAdminLogon`'u siliyor —
@@ -396,14 +580,37 @@ yaptığı yeniden başlatmayı ölçer, **tam bir kapat/aç turunu ölçmez**.
 Looking Glass bir **oturumu** yakalar; açık konsol oturumu yoksa yakalanacak bir
 şey de yoktur. Etkisi bir sonraki açılışta görünür.
 
-### 7. Kartı domain'e ver
+### 8. Kartı domain'e ver
+
+**Önce misafiri kapatın.** 7. adım onu koşar hâlde bıraktı ve bu komut koşan
+bir domain'i **reddeder** — ölçüldü: `'win11-nvme' şu an 'running' -- kart
+yalnızca kapalı bir domain'e eklenir` (rc=1, hiçbir şey yazılmadan).
 
 ```sh
+virsh -c qemu:///system shutdown win11-nvme
+until [ "$(virsh -c qemu:///system domstate win11-nvme)" = "shut off" ]; do sleep 3; done
+
 vfioctl guest --name win11-nvme passthrough        # geri almak: --off
 ```
 
 Yalnızca **kapalı** bir domain'i düzenler ve `managed='no'` yazar — kartı
 libvirt değil, devir hook'u taşır (tek yazar).
+
+**Neden bu adım 7'den sonra:** kart takılı olmayan bir açılışta yapılan
+`autologon` kartsız bir provadır, yani riskli an tek bir yere — 9. adıma —
+toplanır. Sıra tersine çevrilirse konsol oturumunu açan ilk açılış aynı zamanda
+devrin yapıldığı açılış olur.
+
+Kart iki tanımda birden duruyorsa komut bunu **bildirir, reddetmez** (günlük
+misafir + test misafiri sırayla başlatılır); ikisi aynı anda koşamaz, ikincisi
+başlatmada reddedilir. Bu turda basılan hâli:
+
+```
+[19:27:39] 'win11-nvme' aldığı PCI işlevleri: 0000:01:00.0 0000:01:00.1 0000:02:00.0
+[19:27:39]   DİKKAT: aynı cihazı isteyen başka tanım var: win11
+[19:27:39]     iki tanımda birden duran işlevler: 0000:01:00.0 0000:01:00.1
+[19:27:39] Bundan sonrası düz VT'den koşulur: vfioctl guest --name win11-nvme setup --start
+```
 
 Başlatmadan önce ucuz ve yan etkisiz bir sonda:
 
@@ -412,11 +619,22 @@ virsh -c qemu:///system dumpxml win11-nvme \
   | VFIO_HOOK_CHECK=1 /etc/libvirt/hooks/qemu.d/50-vfio-handover
 ```
 
+Bu turda dönen hâli:
+
+```
+configured: 0000:01:00.0 0000:01:00.1
+hostdev:    0000:01:00.0 0000:01:00.1 0000:02:00.0
+nvme audit: 0000:02:00.0 ok -- CT1000P3PSSD8 2306E6A91DBB
+result:     handover
+```
+
 `result: handover` (rc 0) = hook devri üstlenecek. `HOST-MOUNTED` satırı
 görünüyorsa **başlatmayın**. `result: unconfigured` (rc 2) hook'un
-yapılandırılmadığını söyler.
+yapılandırılmadığını söyler. `nvme audit` satırı 5. adımda kaydedilen disk
+kimliğinin adreste hâlâ durduğunu doğrular — disk takası adresleri kaydırdığı
+için bu her başlatmada yeniden sorulur.
 
-### 8. Devri koş ve misafir tarafını kur
+### 9. Devri koş ve misafir tarafını kur
 
 > **⚠ Devir turu düz bir VT'den koşulur** (`Ctrl`+`Alt`+`F3`), ya da başka bir
 > makineden `ssh` ile. Sebep: aradığınız arıza grafik oturumunu öldüren
@@ -434,14 +652,41 @@ Domain zaten kartla koşuyorsa riskli an geçmiştir; `--start` olmadan
 masaüstünden de koşabilirsiniz. Günlük:
 `$XDG_STATE_HOME/vfioctl/setup.log` (öntanımlı `~/.local/state/vfioctl/`).
 
+**Bittiğini nereden bilirsiniz.** Son satır `KURULUM GEÇTİ` olur, ve onun
+üstündeki **Sonuç ölçümü** bloğu turun kanıtını sayıyla basar — hangi
+bağdaştırıcı hangi çözünürlüğü sürüyor, LG'nin iki yarısı aynı sürüm mü, ve
+**kartın sorun kodu**:
+
+```
+[19:53:59] Sonuç ölçümü
+[19:54:01]   Virtual Display Driver: 2560x1440 @ 60 Hz
+[19:54:01]   Microsoft Basic Display Adapter: 1280x800 @ 1 Hz
+[19:54:01]   NVIDIA GeForce RTX 3060 Laptop GPU: mod yok (hiçbir ekranı sürmüyor)
+[19:54:03]   NVIDIA GeForce RTX 3060 Laptop GPU: sorun kodu 0 (OK)
+[19:54:04]   LG sürümü: misafirde B7 = istemci B7
+[19:54:04]   LG yakalama: 'NVIDIA GeForce RTX 3060 Laptop GPU' -- VDD'ye verilen bağdaştırıcı
+[19:54:04] KURULUM GEÇTİ -- VDD ekranı var, LG host çalışıyor, misafir tek ekranda.
+```
+
+**Kartın "mod yok" demesi doğrudur, kusur değil:** kart hiçbir ekranı
+sürmüyor, VDD'yi **render ediyor** — çizimi kart yapar, modu sanal ekran
+taşır. Aradığınız iki şey `sorun kodu 0` ve VDD'nin çözünürlüğü.
+
+Tur sırasında `problem=10` görürseniz paniklemeyin: sürücü gelmeden okunan
+değer odur ve tur onu kendisi bekler. Sürücüden sonra hâlâ 10 ise adım
+**düşer** ve bunu söyler.
+
 Bu makinede ölçüldü: **7 dk 20 sn**, kart kod 10 → **kod 0**, VDD 2560x1440
 kartın üstünde render ediyor, LG host servisi çalışıyor. Yeniden 2026-09-02,
 zorlayıcı Secure Boot altındaki kip 2 misafirinde: **9 dk 37 sn** (NVIDIA
-sürücüsü bu turda indirildi), kart `CM_PROB_NONE`, konsol oturumu 6. adımın
-`autologon`'uyla açık geldi.
+sürücüsü bu turda indirildi), kart `CM_PROB_NONE`. Bu bölümün turunda
+(2026-09-03, dört bayrak + 12288 MiB): **8 dk 11 sn**, devir üç işlevi de
+aldı (`nvidia`/`snd_hda_intel`/`nvme` → `vfio-pci`, host'ta `nvidia` modülü
+yüklü değil), ajan **10 sn**'de geldi, kart **sorun kodu 0**, VDD 2560x1440 @
+60 Hz, LG B7 = B7, konsol oturumu turun kendi onarımıyla geri geldi.
 → [setup](docs/TASARIM.md#setup--sıra-bir-bağımlılıktır)
 
-### 9. Ekranı aç
+### 10. Ekranı aç
 
 Misafir koşarken, ana makinenin grafik oturumundan:
 
@@ -482,6 +727,26 @@ kalır; ses oradan gelmez.
 > `<sound model='ich9'/>` eklenir (`virsh edit`); adres, `<codec>` ve `<audio>`
 > yazılmaz — üçünü de libvirt türetir. Yeni kurulan misafirler bunu şablondan
 > alır.
+
+### Hangi adım domain'i hangi durumda bırakır
+
+Sırayı takip ederken en çok tökezleten şey budur: **domain durumu üç kez
+değişir, ve her komut onu şart koşar.** Yanlış durumda çağrılan komut hiçbir
+şey yazmadan `rc=1` ile düşer ve hangi durumu istediğini söyler — yani hata
+zararsızdır, ama sebebi görünmez olabilir.
+
+| Adım | Başlarken ister | Bırakırken |
+|---|---|---|
+| 5 `build` | tanım yok (ya da `--force`) | **koşuyor** |
+| 6 `eject` | **kapalı** ← kendiniz kapatın | kapalı |
+| 7 `start` + `autologon` | kapalı → başlatır | **koşuyor** |
+| 8 `passthrough` | **kapalı** ← kendiniz kapatın | kapalı |
+| 9 `setup --start` | kapalı → kendisi başlatır | koşuyor, kartla |
+
+Yani **6 ve 8'den önce misafiri siz kapatırsınız**; komutların hiçbiri
+kendiliğinden kapatmaz. Kapatma her iki yerde de aynı iki satırdır ve
+adımların içinde yazılı — ölçüt `domstate`, `virsh shutdown`'ın çıkış kodu
+değil: o komut işi **zamanlar**, yapmaz.
 
 ---
 
@@ -586,7 +851,7 @@ silinmez, listelenir.
 | `uninstall` | kurulanı geri alır | `/etc` |
 | `selftest` | N tur gerçek devir, yargılanmış | hayır (günlük) |
 | `guest build` | boş diskten kurulu Windows'a | domain + imaj |
-| `guest build --debloat` | kurulumda 47 uygulama + telemetri + tweak'leri kırpar | misafir (specialize) |
+| `guest build --debloat` | kurulumda uygulama kataloğu + telemetri + tweak'leri kırpar | misafir (specialize) |
 | `guest build --disable-defender` | imajı WinPE'de kendisi uygular, Defender'ı offline kovanda kapatır | misafir (windowsPE) |
 | `guest build --adopt` | kurulu bir diski sahiplenir | yalnız domain |
 | `guest debloat` | son `--debloat` turunun raporunu geri okur | hayır |

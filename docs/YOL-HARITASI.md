@@ -30,7 +30,7 @@ Faz tablosu kapandıktan sonra `guest build`'e dört bayrak girdi; dördü de
 |---|---|---|
 | `--secure-boot` | varstore'a Microsoft anahtarlarını kurar | 2026-09-01 |
 | `--host-smbios` | host'un SMBIOS kimliğini yazar (lisans) | 2026-09-01/02 |
-| `--debloat` | specialize'da 47 uygulama + telemetri + tweak | 2026-09-02 |
+| `--debloat` | specialize'da uygulama kataloğu + telemetri + tweak | 2026-09-02 |
 | `--disable-defender` | imajı WinPE'de uygular, Defender'ı offline kapatır | 2026-09-03 |
 
 Gerekçeleri ve ölçüm dökümleri → [TASARIM.md](TASARIM.md), `build` bölümü.

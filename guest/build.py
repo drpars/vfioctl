@@ -4263,6 +4263,22 @@ def guest_setup(a, name: str) -> int:
                   else "mod yok (hiçbir ekranı sürmüyor)")
         say(f"  {mode.get('Name')}: {pixels}")
 
+    # THE CARD'S PROBLEM CODE, and the passing side of it. Until now only the
+    # failing side reached the log: the pre-driver reading prints problem=10,
+    # and the post-driver check prints a line ONLY for devices still stuck --
+    # so a round that worked left a log whose last word about the card was
+    # CM_PROB_FAILED_START. The number was enforced (nvidia.ps1 throws when it
+    # is not 0 after the install), just never shown, and a reader cannot tell
+    # an enforced silence from an unasked question. This is the receipt the
+    # whole round is for, so it gets printed on the side that passes too.
+    if claims:
+        for device in display_devices(name):
+            instance = (device.get("InstanceId") or "").upper()
+            if not instance.startswith("PCI\\") or QXL_HWID in instance:
+                continue
+            say(f"  {device.get('FriendlyName')}: sorun kodu "
+                f"{device.get('Problem')} ({device.get('Status')})")
+
     # THE NUMBER WAS ALREADY READ HERE AND CALLED THE ACCEPTANCE NUMBER (see
     # display_modes) -- it simply was not compared to the one that was asked for.
     # Printing it makes a reader responsible for noticing; comparing it makes the
@@ -4991,8 +5007,9 @@ def cmd_build(a):
         rendered.chmod(0o600)
         say(f"autounattend.xml üretildi: {rendered} (parola taşır, makine-yerel)")
         if a.debloat:
-            say("  --debloat: 47 uygulama + telemetri + tweak'ler specialize'da "
-                "koşacak (kurulum uzar)")
+            say("  --debloat: uygulama kataloğu + telemetri + tweak'ler "
+                "specialize'da koşacak (kurulum uzar; sayılar tur sonundaki "
+                "raporda)")
         if a.disable_defender:
             say("  --disable-defender: imajı vfioctl WinPE'de kendisi uygular "
                 "(diskpart + dism) ve Defender'ı offline kovanda kapatır -- "
@@ -5753,7 +5770,8 @@ def main(argv: list[str] | None = None) -> int:
     # every step logs a JSON line the round reads back (report_debloat).
     b.add_argument("--debloat", action=argparse.BooleanOptionalAction,
                    default=False,
-                   help="kurulum anında 47 uygulamayı kaldır, telemetriyi kıs, "
+                   help="kurulum anında önyüklü uygulama kataloğunu kaldır, "
+                        "telemetriyi kıs, "
                         "SmartScreen/SAC'ı kapat ve cihaz şifrelemesini engelle "
                         "(specialize pass'inde; kurulum uzar). Defender'ın "
                         "kendisi için --disable-defender gerekir")

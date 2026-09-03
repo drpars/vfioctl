@@ -582,11 +582,19 @@ ağır bir host oturumu daha fazlasını ister.
 İkisi ayrı bayrak, çünkü ayrı **anlara** yazıyorlar; ve ayrı olmalarının sebebi
 bir ölçüm.
 
-**`--debloat` specialize'da koşar** — çalışan Windows'un içinden. 47 önyüklü
-uygulamayı kaldırır, telemetriyi kısar, SmartScreen/SAC'ı kapatır, cihaz
-şifrelemesini engeller (`PreventDeviceEncryption`) ve özellik güncellemelerini
-erteler. Seçiciler ve tweak komutları `cschneegans/unattend-generator`'dan
-okundu, telemetri anahtarları Microsoft Learn'den doğrulandı.
+**`--debloat` specialize'da koşar** — çalışan Windows'un içinden. Önyüklü
+uygulamaları bir katalogdan kaldırır, telemetriyi kısar, SmartScreen/SAC'ı
+kapatır, cihaz şifrelemesini engeller (`PreventDeviceEncryption`) ve özellik
+güncellemelerini erteler. Seçiciler ve tweak komutları
+`cschneegans/unattend-generator`'dan okundu, telemetri anahtarları Microsoft
+Learn'den doğrulandı.
+
+**Kataloğun boyu düz metne yazılmaz, okunur.** 2026-09-03'te **63 seçici**
+(46 paket + 15 capability + 2 feature); üst akış aynı gün 75 taşıyordu.
+Bağlayıcı olan sayı değil kaynağıdır — `guest/templates/debloat.ps1`'in üç
+tablosu, ve turun kendi raporu aynı üçlüyü basar. Elle yazılmış bir sayı
+burada bir kez dondu: yazıldığı **gün** seçici eklendi ve altı ayrı yerde
+`47` kaldı, oysa araç `46` diyordu.
 
 **İş iddia değil ölçümdür:** betik her adımı
 `C:\Users\Public\vfioctl-debloat.jsonl`'e JSON satırı olarak yazar (her registry
