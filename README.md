@@ -555,6 +555,27 @@ ISO'lar yerinde durur.
 Domain **kapalı** olmalı ve **bu aracın işaretini** taşımalı — `build`'in
 tanımlamadığı bir domain'e dokunmaz.
 
+**Boş sürücüler kalır, ve bu varsayılan bilerek böyle:** ortam gider,
+`<disk device='cdrom'>` durur. Misafirin içinde bu üç **boş CD sürücüsü**
+olarak görünür (D:, E:, F:) ve harfleri tutar. İstemiyorsanız:
+
+```sh
+vfioctl guest --name win11-nvme eject --all --drives
+```
+
+`--drives` sürücüleri de söker. `--all` ile birlikte verilir — sürücü giderken
+ortamı da götürür, ve *"kurulum ISO'su da gitsin mi"* `--all`'ın sorusudur.
+Aynı veriyolunda cdrom olmayan bir disk varsa **reddeder**: sürücüyü sökmek
+altındaki birimleri yeniden numaralar ve kurulmuş bir misafir sürücü
+harflerini hatırlar. Bu araç kurduğu hiçbir kipte oraya disk koymuyor (kip 2'de
+sistem diski devredilmiş NVMe, kip 1'de virtio), yani pratikte hep geçer.
+
+Ölçüldü (2026-09-03, kip 2): üçü de sökülünce geriye tek `boot order` NVMe
+hostdev'inde kaldı, misafir açıldı, Secure Boot yerinde, ve içeride
+`Win32_CDROMDrive` **0** — `C:` tek mantıksal disk. Geri istenirse `virsh edit`
+ile bir `<disk device='cdrom'>` bloğu; yeni bir `build` zaten kendi
+sürücülerini yazar.
+
 ### 7. Konsol oturumunu aç
 
 ```sh
@@ -861,7 +882,7 @@ silinmez, listelenir.
 | `guest usb` | koşan misafire aygıt ödünç verir | hayır (canlı) |
 | `guest secureboot` | varstore'a Secure Boot anahtarlarını kurar | NVRAM + domain kaydı |
 | `guest smbios` | host'un SMBIOS kimliğini domain'e yazar / `--off` kaldırır | domain tanımı |
-| `guest eject` | kurulum ortamını sürücüden çıkarır | domain tanımı |
+| `guest eject` | kurulum ortamını sürücüden çıkarır (`--drives` sürücüyü de söker) | domain tanımı |
 | `guest autologon` | konsol oturumunu açar | misafir kaydı |
 | `guest status` / `screenshot` | durum / ekran görüntüsü | hayır |
 | `guest clean` | domain + çalışma dizini siler | siler (sistem diski fiziksel ise önce onay sorar) |

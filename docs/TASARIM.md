@@ -283,6 +283,26 @@ birimlerini yeniden numaralar ve kurulmuş bir misafir sürücü harflerini
 hatırlar. Boşaltılan sürücü `boot order` taşıyorsa bu **söylenir**: firmware
 sıradaki girdiye geçer.
 
+**`--drives` yine de söker, ve yukarıdaki cümle onun korumasının gerekçesidir.**
+Yeniden numaralama bir **komşuluk** sorunudur: sürücülerin veriyolunda başka
+disk yoksa kayacak birim de yoktur. Kurulan misafirlerde durum tam olarak bu —
+kip 2'de sistem diski devredilmiş bir NVMe **denetleyicisi**, kip 1'de şablon
+qcow2'yi **virtio**'ya koyuyor (`vda`), yani iki kipte de SATA'daki tek şey
+sökülecek sürücülerin kendisi. O yüzden soru *"hangi kip"* değil **"bu
+veriyolunda başka disk var mı"**: cevabı tanımın kendisi veriyor ve henüz
+kurulmamış bir yerleşim için de doğru kalıyor.
+
+**Uyarmaz, reddeder** — zarar misafirin içine düşer (sürücü harfleri), yani
+aracın ne görebildiği ne geri alabildiği bir yere. Ölçüldü (2026-09-03,
+sentetik iki tanım): SATA'da disk varken komşu bulunuyor, sistem diski
+virtio'dayken liste boş.
+
+**`--all` ister**, çünkü sürücü giderken ortamı da götürür ve *"kurulum ISO'su
+da gidebilir"* tam olarak `--all`'ın cevapladığı sorudur; bir bayrağın başka
+bir bayrağın sorusunu cevaplaması bu dosyanın her yerde kaçındığı biçim. Geri
+alma yine tek `<disk>` bloğu (`virsh edit`), ve sonraki bir `build` kendi
+sürücülerini zaten yazıyor — yani tek yönlü bir şey yok.
+
 **Hiçbir dosya silinmez** — ISO'lar yerinde durur; silme `clean`'in işidir. Bu
 yüzden komutun kendi onayı yok: geri takmak `virsh edit` ile tek satır.
 Varsayılan yalnız cevap dosyasını çıkarır, çünkü oraya onu bu araç koydu ve tek

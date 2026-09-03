@@ -2399,6 +2399,54 @@ def is_answer_file(path: str) -> bool:
     return os.path.basename(path).lower() == "unattend.iso"
 
 
+DISK_BLOCK = re.compile(r"<disk\b.*?</disk>", re.DOTALL)
+DISK_BUS = re.compile(r"<target\b[^>]*\bbus='([^']*)'")
+
+
+def cdrom_drives(xml: str) -> list[tuple[str, str, str, str]]:
+    """(target dev, bus, medium path or '', block) per CD-ROM drive.
+
+    The counterpart to cdrom_media, which lists only LOADED drives because an
+    empty one is work already done. Removing a drive is the other question --
+    an empty drive is exactly the one worth removing -- so this one lists them
+    all and lets the caller say which half it means.
+    """
+    out = []
+    for block in CDROM_BLOCK.findall(xml):
+        dev = CDROM_TARGET.search(block)
+        bus = DISK_BUS.search(block)
+        source = CDROM_SOURCE.search(block)
+        out.append((dev.group(1) if dev else "?", bus.group(1) if bus else "?",
+                    source.group(1) if source else "", block))
+    return out
+
+
+def bus_neighbours(xml: str, buses: set[str]) -> list[tuple[str, str]]:
+    """(target dev, bus) for non-CD-ROM disks sharing a bus with those given.
+
+    THIS IS THE WHOLE GUARD BEHIND --drives, and it is the reason eject has
+    always stopped at the medium: pulling a drive renumbers the units under it
+    on the same bus, and an installed guest remembers drive letters. The
+    concern is real but it is about NEIGHBOURS -- with nothing else on the bus
+    there is nothing left to renumber, which is the ordinary shape of mode 2,
+    where the system disk is a passed-through NVMe controller and the only SATA
+    devices in the domain are the drives being removed.
+
+    So the question asked is not "which mode is this" but "is anything else
+    sitting on this bus", which answers itself from the definition and stays
+    right for a layout nobody has built yet.
+    """
+    out = []
+    for block in DISK_BLOCK.findall(xml):
+        if "device='cdrom'" in block:
+            continue
+        bus = DISK_BUS.search(block)
+        if bus and bus.group(1) in buses:
+            dev = CDROM_TARGET.search(block)
+            out.append((dev.group(1) if dev else "?", bus.group(1)))
+    return out
+
+
 def answer_file_isos(xml: str) -> list[str]:
     """CD-ROM sources in this domain that carry an answer file, by name.
 
@@ -5481,6 +5529,30 @@ def cmd_eject(a):
     the SATA units under it, and a guest that has already been installed
     remembers drive letters.
 
+    --drives REMOVES THEM ANYWAY, AND THE SENTENCE ABOVE IS WHY IT HAS A GUARD.
+    The renumbering is about neighbours: with nothing else on the drives' bus
+    there is no unit left to shift, which is the ordinary shape of mode 2 --
+    the system disk is a passed-through NVMe controller, so the only SATA
+    devices in the domain are these drives. bus_neighbours() asks exactly that
+    and REFUSES rather than warns, because the damage would land inside the
+    guest, where this tool can neither see it nor undo it.
+
+    It requires --all, because a drive takes its medium with it and "the
+    install ISO may go too" is the question --all exists to answer; one flag
+    answering another's question is the shape this file avoids everywhere else.
+    Reversal is still one <disk> block in `virsh edit`, and a later `build`
+    writes its own drives regardless, so nothing here is one-way.
+
+    MEASURED (2026-09-03). Mode 1 (win11-test, all three drives loaded): removed,
+    rc=0, read-back found no drive left and the virtio system disk untouched.
+    Mode 2 (win11-nvme): with all three gone the only <boot order> left was the
+    NVMe hostdev's -- libvirt took that non-contiguous order without complaint,
+    Secure Boot survived the redefine (status still "anahtarlı"), the guest
+    booted (agent up 12s after start, card back on vfio-pci), and inside it
+    Win32_CDROMDrive counted 0 with C: the only logical disk. The guard's own
+    refusal arm was measured on synthetic definitions rather than a built one,
+    because no mode this tool writes puts another disk on the drives' bus.
+
     IT DELETES NOTHING FROM DISK. The ISO files stay where they are -- the
     Windows one is the user's, and the rendered one belongs to `clean`, which
     owns removal. So a run of this command is reversible with `virsh edit`, and
@@ -5506,28 +5578,65 @@ def cmd_eject(a):
 
     xml = virsh("dumpxml", a.name).stdout
     media = cdrom_media(xml)
-    if not media:
+    drives = cdrom_drives(xml)
+
+    # --drives takes the medium with it, and that is a different question from
+    # the one --all answers, so it is not allowed to answer it silently.
+    if a.drives and not a.all:
+        die("--drives sürücüyü söker ve içindeki ortamı da birlikte götürür -- "
+            "bu, --all'ın cevapladığı sorudur. İkisi birlikte: "
+            + self_cmd("guest", "--name", a.name, "eject", "--all", "--drives"))
+
+    if not media and not (a.drives and drives):
         say(f"'{a.name}': ortam taşıyan CD-ROM yok -- yapacak bir şey yok")
+        if drives:
+            say(f"  boş sürücüler duruyor ({', '.join(d for d, _, _, _ in drives)})"
+                f"; onları da sökmek: "
+                + self_cmd("guest", "--name", a.name, "eject", "--all",
+                           "--drives"))
         return 0
 
     say(f"'{a.name}' CD-ROM'ları:")
-    for dev, path, boot, _ in media:
-        mark = " [cevap dosyası]" if is_answer_file(path) else ""
-        order = f" (boot order {boot})" if boot else ""
-        say(f"  {dev}: {path}{mark}{order}")
+    for dev, _, path, block in drives:
+        mark = " [cevap dosyası]" if path and is_answer_file(path) else ""
+        boot = CDROM_BOOT.search(block)
+        order = f" (boot order {boot.group(1)})" if boot else ""
+        say(f"  {dev}: {path or '(boş)'}{mark}{order}")
 
     targets = [m for m in media if a.all or is_answer_file(m[1])]
-    if not targets:
+    if not targets and not a.drives:
         say("Cevap dosyası ISO'su takılı değil -- çıkarılacak bir şey yok.")
         say(f"  Kurulum ortamını da çıkarmak: "
             f"{self_cmd('guest', '--name', a.name, 'eject', '--all')}")
         return 0
 
-    for dev, path, boot, block in targets:
-        xml = xml.replace(block, CDROM_SOURCE.sub("", block, count=1), 1)
-        if boot:
-            say(f"  {dev} boot order {boot} taşıyordu -- sürücü kalıyor ama "
-                f"boş; firmware sıradaki girdiye geçer")
+    if a.drives:
+        # THE GUARD, and it reads the definition rather than the mode: with no
+        # other disk on the bus there is nothing left to renumber. Refusing is
+        # right rather than warning, because the damage lands inside the guest
+        # (drive letters) where this tool cannot see or undo it.
+        buses = {bus for _, bus, _, _ in drives}
+        neighbours = bus_neighbours(xml, buses)
+        if neighbours:
+            say(f"'{a.name}' sürücüleri sökülemez -- aynı veriyolunda başka "
+                f"disk var:")
+            for dev, bus in neighbours:
+                say(f"  {dev} ({bus})")
+            die("sürücüyü sökmek altındaki birimleri yeniden numaralar ve "
+                "kurulmuş bir misafir sürücü harflerini hatırlar. Yalnız "
+                "ortamı çıkarmak için --drives'sız koşun.")
+        for dev, _, path, block in drives:
+            xml = xml.replace(block, "", 1)
+            boot = CDROM_BOOT.search(block)
+            if boot:
+                say(f"  {dev} boot order {boot.group(1)} taşıyordu -- sürücü "
+                    f"gidiyor; firmware sıradaki girdiye geçer")
+    else:
+        for dev, path, boot, block in targets:
+            xml = xml.replace(block, CDROM_SOURCE.sub("", block, count=1), 1)
+            if boot:
+                say(f"  {dev} boot order {boot} taşıyordu -- sürücü kalıyor ama "
+                    f"boş; firmware sıradaki girdiye geçer")
 
     redefine(xml)
 
@@ -5535,15 +5644,26 @@ def cmd_eject(a):
     # here do: a define that silently kept the old source would leave the
     # domain armed while the output said it was disarmed.
     after = virsh("dumpxml", a.name).stdout
-    left = {path for _, path, _, _ in cdrom_media(after)}
-    for dev, path, _, _ in targets:
-        if path in left:
-            die(f"çıkarılamadı -- {dev} hâlâ {path} taşıyor")
-        say(f"çıkarıldı: {dev} ← {path}")
+    if a.drives:
+        still = cdrom_drives(after)
+        if still:
+            die("sökülemedi -- hâlâ CD-ROM sürücüsü var: "
+                + ", ".join(d for d, _, _, _ in still))
+        for dev, _, path, _ in drives:
+            say(f"söküldü: {dev}" + (f" ← {path}" if path else " (boştu)"))
+    else:
+        left = {path for _, path, _, _ in cdrom_media(after)}
+        for dev, path, _, _ in targets:
+            if path in left:
+                die(f"çıkarılamadı -- {dev} hâlâ {path} taşıyor")
+            say(f"çıkarıldı: {dev} ← {path}")
     say(f"  işaret: {'duruyor' if marker_of(a.name) else 'YOK -- kaybolmuş'}")
     say(f"  ivshmem: {'duruyor' if 'mem-path' in after else 'yok'}")
-    say("Dosyalar silinmedi; yalnız tanım boşaltıldı. Geri takmak: "
+    say("Dosyalar silinmedi; yalnız tanım değişti. Geri almak: "
         f"virsh -c {URI} edit {a.name}")
+    if a.drives:
+        say("  sürücü geri isteniyorsa bir <disk device='cdrom'> bloğu "
+            "eklenir; yeni bir kurulum (build) zaten kendi sürücülerini yazar.")
     return 0
 
 
@@ -5858,6 +5978,10 @@ def main(argv: list[str] | None = None) -> int:
     ej.add_argument("--all", action="store_true",
                     help="cevap dosyasıyla birlikte kurulum ISO'sunu ve "
                          "virtio-win'i de çıkar")
+    ej.add_argument("--drives", action="store_true",
+                    help="boşaltmakla kalma, CD-ROM sürücülerini de sök "
+                         "(--all ile birlikte verilir; aynı veriyolunda başka "
+                         "disk varsa reddedilir)")
     ej.set_defaults(func=cmd_eject)
 
     pt = sub.add_parser("passthrough", help="kartı domain'e ver ya da geri al")
