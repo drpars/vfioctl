@@ -164,7 +164,14 @@ function Get-ServiceStart([string]$Name) {
 }
 
 # --------------------------------------------------------------------------- #
-# the catalog: selector -> AppliesTo, verbatim from resource/Bloatware.json
+# the catalog: selector -> AppliesTo, read from resource/Bloatware.json.
+#
+# NOT the whole file, and the word "verbatim" used to stand here and was wrong
+# (measured 2026-09-03: upstream carries 75 selectors, this catalog 51). What is
+# left out is left out on purpose -- Calculator, Store, Terminal, Snipping Tool,
+# OpenSSH, Remote Desktop, Maps, Media Features, classic Notepad are things a
+# guest is likelier to want than not. Selector strings themselves stay verbatim;
+# only the choice of which ones to carry is ours.
 # --------------------------------------------------------------------------- #
 
 $Packages = [ordered]@{
@@ -202,6 +209,22 @@ $Packages = [ordered]@{
     'Microsoft.BingWeather'                  = 'Windows 10, Windows 11'
     'Microsoft.ZuneMusic'                    = 'Windows 10, Windows 11'
     'Microsoft.YourPhone'                    = 'Windows 10, Windows 11'
+    # Added 2026-09-03 after a guest was walked by hand and these were still
+    # there. Selectors and AppliesTo are upstream's, verbatim; only the decision
+    # to carry them is this repo's (user's call: Xbox, Teams, Sticky Notes,
+    # Clock). Upstream's "Xbox Apps" is seven selectors, not one -- removing
+    # only GamingApp leaves the overlay and the identity provider behind.
+    'Microsoft.GamingApp'                    = 'Windows 11'
+    'Microsoft.XboxApp'                      = 'Windows 10'
+    'Microsoft.XboxGameOverlay'              = 'Windows 10, Windows 11'
+    'Microsoft.XboxGamingOverlay'            = 'Windows 10, Windows 11'
+    'Microsoft.XboxIdentityProvider'         = 'Windows 10, Windows 11'
+    'Microsoft.XboxSpeechToTextOverlay'      = 'Windows 10, Windows 11'
+    'Microsoft.Xbox.TCUI'                    = 'Windows 10, Windows 11'
+    'MSTeams'                                = 'Windows 11'
+    'MicrosoftTeams'                         = 'Windows 11'
+    'Microsoft.MicrosoftStickyNotes'         = 'Windows 10, Windows 11'
+    'Microsoft.WindowsAlarms'                = 'Windows 10, Windows 11'
 }
 
 $Capabilities = [ordered]@{
@@ -406,6 +429,34 @@ function Invoke-Tweaks {
     $q = (& auditpol.exe /get /subcategory:"{0CCE922B-69AE-11D9-BED3-505054503030}" /r 2>&1 | Out-String)
     Emit ([ordered]@{ step = 'cmd'; group = 'audit'; rc = $rc; got = ($q -split "`n" | Select-Object -Last 2 | Out-String).Trim(); ok = ($q -match 'Success and Failure') })
     Set-Reg -Group 'audit' -Key 'HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System\Audit' -Name 'ProcessCreationIncludeCmdLine_Enabled' -Data 1 | Out-Null
+    # Start's pinned grid, emptied. Removing an app does NOT remove its pin:
+    # the tile survives as a "download from the Store" stub, so a guest whose
+    # apps are gone still LOOKS full -- measured 2026-09-03, a user read the
+    # pinned grid as the app list and every name on it was already uninstalled.
+    #
+    # NOT Set-Reg, and the exception is measured (2026-09-03, this machine):
+    # reg.exe EATS the double quotes out of the value. Asked for
+    # {"pinnedList":[]} it stores {pinnedList:[]} and exits 0 -- invalid JSON,
+    # no error, and the policy is silently dead. Upstream uses Set-ItemProperty
+    # for this one value and that is why. Readback stays, because the whole
+    # point of Set-Reg is the readback and this path must not lose it.
+    #
+    # OLCUM-BEKLIYOR: the path and the JSON are upstream's
+    # (resource/SetStartPins.ps1, EmptyStartPinsSettings) and are read from
+    # source, not measured here -- the next install round settles whether the
+    # pins actually come up empty. Two things are already known: the sibling
+    # path HKLM\Software\Policies\Microsoft\Windows\Explorer\ConfigureStartPins
+    # is NOT the one Start reads (written live, Explorer restarted, pins
+    # stayed), and this is a provisioning-time lever -- applied to a profile
+    # that already exists it changes nothing, which is why upstream runs it in
+    # specialize and so do we.
+    $spKey = 'Registry::HKLM\SOFTWARE\Microsoft\PolicyManager\current\device\Start'
+    $spWant = '{"pinnedList":[]}'
+    New-Item -Path $spKey -ItemType 'Directory' -Force -ErrorAction SilentlyContinue | Out-Null
+    Set-ItemProperty -LiteralPath $spKey -Name 'ConfigureStartPins' -Value $spWant -Type 'String' -ErrorAction SilentlyContinue
+    $spGot = (Get-ItemProperty -LiteralPath $spKey -Name 'ConfigureStartPins' -ErrorAction SilentlyContinue).ConfigureStartPins
+    Emit ([ordered]@{ step = 'reg'; group = 'startpins'; key = $spKey; name = 'ConfigureStartPins';
+        type = 'REG_SZ'; want = $spWant; got = $spGot; rc = 0; ok = ($spGot -ceq $spWant) })
     # Edge: kept, quieted.
     Set-Reg -Group 'edge' -Key 'HKLM\Software\Policies\Microsoft\Edge' -Name 'HideFirstRunExperience' -Data 1 | Out-Null
     Set-Reg -Group 'edge' -Key 'HKLM\Software\Policies\Microsoft\Edge\Recommended' -Name 'BackgroundModeEnabled' -Data 0 | Out-Null
