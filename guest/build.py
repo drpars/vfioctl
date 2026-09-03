@@ -903,25 +903,83 @@ def guard(name: str, disk: Path | None):
             f"bu betik ona dokunmaz.")
 
 
+def pci_co_claimants(addresses: list[str], name: str) -> dict[str, list[str]]:
+    """address -> the OTHER defined domains whose stored XML claims it.
+
+    guard()'s PCI HALF, AND THE ONE PLACE THE QUESTION IS ASKED. The image side
+    has disk_claimants; this is its counterpart. It is one function and not two
+    because both callers want the same fact and differ only in what they do
+    with it -- guard_nvme_free refuses on it, report_co_claimants prints it. A
+    second walk of the domain list would be a second answer to one question,
+    and the copy nobody reads is the one that drifts.
+
+    One dumpxml per other domain however many addresses are asked about: what
+    varies with the argument is the set intersection, not the reads.
+    """
+    wanted = set(addresses)
+    found: dict[str, list[str]] = {}
+    for other in defined_domains():
+        if other == name:
+            continue
+        for addr in sorted(wanted & pci_claims(other)):
+            found.setdefault(addr, []).append(other)
+    return found
+
+
+def report_co_claimants(name: str, claims: set[str]) -> None:
+    """Say that another definition wants the same device -- and do not refuse.
+
+    WHY REPORTED RATHER THAN REFUSED, AND THE CARD IS THE REASON. Two
+    definitions holding the dGPU is a working configuration -- the daily guest
+    and a test guest, started one at a time -- so a gate here would refuse a
+    setup this machine is built for. Measured 2026-09-03, both arms on one
+    machine: win11 and win11-test each held 0000:01:00.0 and 0000:01:00.1 in
+    their stored XML at the same time, and the state was reached and undone
+    with this subcommand alone. Whether either of them holds the card TODAY is
+    not a fact this comment can carry -- `vfioctl inventory` reads it -- and
+    the policy does not depend on the answer. The clash that costs anything is
+    two of them RUNNING, and guard_exclusive_devices already refuses that at
+    start, naming the other domain.
+
+    What was missing was not a gate but a sentence. Measured 2026-09-03 on this
+    machine: `passthrough` wrote the card into a second definition while the
+    first still claimed it and said NOTHING, so the operator meets the conflict
+    at the next start -- or never. The controller case cannot arrive here at
+    all: guard_nvme_free refuses a controller before it is written twice.
+
+    The who-wants-what table stays where it already lives -- inventory's
+    "misafir tanımında" line, off core.domains.Claimants -- so this points at
+    it rather than printing it a second time.
+    """
+    co = pci_co_claimants(sorted(claims), name)
+    if not co:
+        return
+    others = sorted({d for ds in co.values() for d in ds})
+    say(f"  DİKKAT: aynı cihazı isteyen başka tanım var: {', '.join(others)}")
+    say(f"    iki tanımda birden duran işlevler: {' '.join(sorted(co))}")
+    say(f"    ikisi aynı anda KOŞAMAZ -- ikincisi başlatmada reddedilir. "
+        f"Kim neyi istiyor: {self_cmd('inventory')}")
+
+
 def guard_nvme_free(address: str, name: str) -> None:
     """Refuse a controller some other domain's definition already takes.
 
-    THIS IS guard()'s MISSING PCI HALF, AND MODE 2 IS WHAT MADE ITS ABSENCE
-    EXPENSIVE. For an image the check has always been there: disk_claimants
-    refuses a --disk that another domain has attached, running or not. For a
-    controller the only check was guard_exclusive_devices, which asks about
-    *running* domains -- so a shut-off guest whose Windows install lives on
-    that drive said nothing at all, and `build --system-nvme` would repartition
-    it. core.inventory cannot answer this either: it knows whether the HOST
-    stands on the drive, and another guest is not the host.
+    THE CONTROLLER POLICY ON TOP OF pci_co_claimants -- one controller, one
+    domain -- AND MODE 2 IS WHAT MADE ITS ABSENCE EXPENSIVE. For an image the
+    check has always been there: disk_claimants refuses a --disk that another
+    domain has attached, running or not. For a controller the only check was
+    guard_exclusive_devices, which asks about *running* domains -- so a
+    shut-off guest whose Windows install lives on that drive said nothing at
+    all, and `build --system-nvme` would repartition it. core.inventory cannot
+    answer this either: it knows whether the HOST stands on the drive, and
+    another guest is not the host.
 
     The refusal is the same in both modes even though the stakes are not,
     because two definitions claiming one controller is a conflict either way,
     and libvirt only reports it as "VM failed to start" long after the write
-    that caused it.
+    that caused it. The card gets the other policy -- see report_co_claimants.
     """
-    others = [d for d in defined_domains()
-              if d != name and address in pci_claims(d)]
+    others = pci_co_claimants([address], name).get(address, [])
     if not others:
         return
     owners = []
@@ -1907,6 +1965,10 @@ def cmd_passthrough(a):
     after = virsh("dumpxml", a.name).stdout
     claims = pci_claims(a.name)
     say(f"'{a.name}' aldığı PCI işlevleri: {' '.join(sorted(claims)) or '(yok)'}")
+    # Off the read-back claims and not off `addresses`, so --off goes quiet by
+    # arithmetic rather than by a branch: whatever the domain no longer takes
+    # cannot be co-claimed by anybody as far as this domain is concerned.
+    report_co_claimants(a.name, claims)
     say(f"  işaret: {'duruyor' if marker_of(a.name) else 'YOK -- kaybolmuş'}")
     say(f"  ivshmem: {'duruyor' if 'mem-path' in after else 'yok'}")
     if a.off:
