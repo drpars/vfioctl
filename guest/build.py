@@ -3078,12 +3078,34 @@ def press_enter_past_the_cd_prompt(name: str, seconds: int):
 
     Miss it and the firmware falls through to `No bootable option or device was
     found`, which from outside is indistinguishable from a VM that is running
-    fine. It is bounded on purpose: Setup reboots several times later on, and an
-    ENTER arriving at one of those would start the installation over from the CD.
+    fine. It is bounded on purpose, and there are TWO reasons rather than the
+    one that used to be written here. The old one: Setup reboots several times
+    later on, and an ENTER arriving at one of those would start the
+    installation over from the CD. The one that was paid for on 2026-09-03: an
+    ENTER reaching Setup's progress screen lands on Cancel, because that is the
+    only focusable control it has, and the confirmation box that opens holds
+    the install -- measured at 22% for eight minutes, with the round otherwise
+    healthy. So every second past the prompt is exposure, not insurance.
+
+    THE BOUND IS MEASURED NOW INSTEAD OF ROUNDED. On this machine, sampling the
+    console once a second from `virsh start` (tr-TR 25H2 media, 8 vCPU): the
+    firmware splash runs to ~8.7s, the prompt is live from ~6.6s to ~9.7s (its
+    countdown dots accumulate frame by frame), it has expired by ~9.8s, and a
+    guest that boots instead goes graphical at ~10.8s. Everything ENTER can
+    help with is therefore over by ~10s, so the default covers it with half
+    again as much margin and stops well short of the screen that has a Cancel
+    on it. The value that overshot was 45 -- never the default, but the number
+    a recipe in the notes carried, and four seconds of insurance is not worth
+    thirty-five of exposure.
+
+    Scope: one machine, one ISO, three sampled boots. Reading it on different
+    hardware means sampling it again; the failure it protects against is the
+    loud one (the fall-through screen, which this file warns about), while the
+    failure it moves away from is the quiet one.
 
     The clean alternative is repacking the ISO's boot image with the
     efisys_noprompt.bin that ships inside it -- kept in reserve, because it
-    means touching the 8.5 GB ISO for a problem twenty seconds of ENTER solves.
+    means touching the 8.5 GB ISO for a problem fifteen seconds of ENTER solves.
     """
     say(f"CD istemi için {seconds} sn ENTER gönderiliyor")
     deadline = time.time() + seconds
@@ -3502,16 +3524,32 @@ def wait_for_agent(name: str, workdir: Path, timeout_min: int) -> bool:
                 say(f"  {int(now - start) // 60:>3} dk | {state} | "
                     f"ekran: {stamp}.png{frozen}")
                 if not moved and not warned_frozen and still >= 360:
+                    # TWO CAUSES, AND THEY WANT OPPOSITE REMEDIES -- which is
+                    # why this text names both and tells the reader to look
+                    # first. Naming only one cost eight minutes on 2026-09-03:
+                    # the warning fired, blamed the missed CD prompt, and the
+                    # reset it proposed would have restarted a half-written
+                    # disk. The screen actually held Setup at 22% behind a
+                    # modal, opened by one of our own ENTERs landing on the
+                    # only focusable control that screen has: Cancel.
                     warned_frozen = True
-                    say(f"UYARI: ekran {int(still // 60)} dakikadır "
-                        f"değişmedi. Bilinen sebep: firmware'in \"Press any key "
-                        f"to boot from CD\" penceresi kaçtı ve "
-                        f"\"No bootable option or device was found\"a düştü -- "
-                        f"dışarıdan koşan bir VM ile aynı görünür. Ekrana bakın "
-                        f"({shot}); öyleyse çare: virsh -c qemu:///system reset "
-                        f"{name} ve ~20 sn boyunca send-key {name} KEY_ENTER. "
-                        f"(Bu tur --enter-seconds ile başlatılan pencereyi "
-                        f"kaçırmış olabilir.)")
+                    say(f"UYARI: ekran {int(still // 60)} dakikadır değişmedi. "
+                        f"ÖNCE EKRANA BAKIN ({shot}) -- iki bilinen sebep var "
+                        f"ve çareleri birbirinin tersi:")
+                    say(f"  (a) Setup koşuyor ama önünde bir onay kutusu var "
+                        f"(\"Çıkmak istediğinizden emin misiniz?\"). Bizim "
+                        f"ENTER'larımızdan biri ilerleme ekranındaki tek "
+                        f"odaklanabilir denetime -- İptal'e -- basmıştır. "
+                        f"Çare: send-key {name} KEY_LEFTALT KEY_H (Hayır'ın "
+                        f"kısayolu; odaktan bağımsız). ESC İŞE YARAMAZ: "
+                        f"Evet/Hayır kutusunda Cancel düğmesi yoktur. ENTER "
+                        f"göndermeyin -- odak Evet'teyse kurulumu iptal eder.")
+                    say(f"  (b) Ekranda \"No bootable option or device was "
+                        f"found\" yazıyor: \"Press any key to boot from CD\" "
+                        f"penceresi kaçmıştır. Çare: virsh -c qemu:///system "
+                        f"reset {name} ve ~10 sn boyunca send-key {name} "
+                        f"KEY_ENTER. (a) ise reset YARIM DİSKİ BAŞTAN "
+                        f"BAŞLATIR -- o yüzden önce bakın.")
             else:
                 say(f"  {int(now - start) // 60:>3} dk | {state}")
             next_shot = now + 120
@@ -5592,7 +5630,10 @@ def main(argv: list[str] | None = None) -> int:
                    help="verilmezse sorulur (kabuk geçmişine düşmesin)")
     b.add_argument("--password-file", default="",
                    help="parolayı dosyadan oku -- ps çıktısına düşmez")
-    b.add_argument("--enter-seconds", type=int, default=20)
+    b.add_argument("--enter-seconds", type=int, default=15,
+                   help="CD istemi için kaç sn ENTER gönderilsin (ölçüldü: "
+                        "istem ~9,8 sn'de kapanıyor; fazlası Setup'ın İptal "
+                        "düğmesine basma riski)")
     b.add_argument("--timeout", type=int, default=45, help="dakika")
     b.add_argument("--force", action="store_true",
                    help="tanımlıysa önce temizle")
