@@ -225,6 +225,17 @@ $Packages = [ordered]@{
     'MicrosoftTeams'                         = 'Windows 11'
     'Microsoft.MicrosoftStickyNotes'         = 'Windows 10, Windows 11'
     'Microsoft.WindowsAlarms'                = 'Windows 10, Windows 11'
+    # NOT upstream's -- Bloatware.json has no CrossDevice entry. Added on the
+    # user's call, and unlike the rest of this block it was MEASURED first
+    # (2026-09-03, win11-nvme 25H2, package 1.26071.84.0), because "close to a
+    # system component" was the reason it had been left out: provisioned with
+    # DisplayName exactly 'MicrosoftWindows.CrossDevice' so the loop's -eq test
+    # hits it, NonRemovable=False, and the loop's own call
+    # (Remove-AppxProvisionedPackage -AllUsers -Online) took both the
+    # provisioned entry and the per-user install 1 -> 0. Guest stayed healthy
+    # afterwards: explorer and StartMenuExperienceHost alive, zero System-log
+    # errors in the following ten minutes.
+    'MicrosoftWindows.CrossDevice'           = 'Windows 11'
 }
 
 $Capabilities = [ordered]@{
