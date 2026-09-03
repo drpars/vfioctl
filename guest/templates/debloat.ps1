@@ -481,12 +481,19 @@ function Invoke-Tweaks {
     # a provider set the policy, which is the same gap the observation above ran
     # into from the other side.
     #
-    # OLCUM-BEKLIYOR: the _ProviderSet line below is SOMEONE ELSE'S claim, read
-    # from an unmerged PR and not measured on this machine. It is written the
-    # cheap way -- through Set-Reg, so it carries a readback and shows up in the
-    # write count -- and the next --debloat install round settles whether the
-    # grid finally comes up empty. If it does not, the lever goes: a policy that
-    # reports ok=True and changes nothing is worse than no policy.
+    # MEASURED THE SAME DAY, AND IT WORKS. The line went in as someone else's
+    # claim from an unmerged PR, so it was stamped rather than believed; the
+    # round that settles it ran an hour later. Same guest, same flags, same
+    # image, one DWORD of difference: registry writes 70 -> 71 with all 71 read
+    # back, and Start opened with NO pinned section at all -- straight to
+    # Recommended and All -- where the round before it had twelve tiles, seven
+    # of them stubs for apps this script had removed. So the grid is empty
+    # because of this line, and the readback on the value above is worth
+    # trusting again.
+    #
+    # Scope, since one image is not every image: 25H2 26200.8875 Professional,
+    # one machine, n=1 per arm -- but the arms were BUILT, not found, and no
+    # other difference between them has a name.
     #
     # Two things remain known from before: the sibling path
     # HKLM\Software\Policies\Microsoft\Windows\Explorer\ConfigureStartPins is
