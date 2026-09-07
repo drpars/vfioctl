@@ -146,8 +146,9 @@ vfioctl install            # dokuz parçayı yaz, sonra makineyi okuyup doğrula
 ```
 
 Yazılan sekiz dosya: iGPU'ya kararlı ad veren udev kuralı, dGPU'yu seat
-envanterinden çıkaran kural, devir hook'u + `vfio.conf`, SDDM greeter'ını
-karttan uzak tutan Xorg anahtarı, ve Looking Glass'ın host yarısı (kvmfr'nin
+envanterinden çıkaran kural, X greeter'ını karttan uzak tutan Xorg anahtarı
+(X sunucusu başlatmayan bir greeter'da — greetd+tuigreet — okunmaz, yine de
+yazılır), devir hook'u + `vfio.conf`, ve Looking Glass'ın host yarısı (kvmfr'nin
 `modules-load`/`modprobe`/udev üçlüsü). Dokuzuncu parça `qemu.conf`'un
 `cgroup_device_acl` satırı — üretilen değil **düzenlenen** tek yer.
 

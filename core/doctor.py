@@ -400,7 +400,14 @@ def session_checks(dgpu: str | None, igpu: str | None) -> list[Check]:
     # The pin itself. Everything above is discovery; this is the criterion.
     dcard = probe.card_of(dgpu) if dgpu else None
     driver = probe.driver_of(dgpu) if dgpu else "(none)"
-    screens = hostfiles.gpu_screens()
+    # Only a live server can be holding anything, and the log stays on disk
+    # after its server exits (hostfiles.XORG_LOG has the measurement), so an
+    # ungated read turns an earlier boot's count into a holder reported in the
+    # present tense. No X server is the normal case under a greeter that
+    # starts none -- greetd+tuigreet here since 2026-09-07 -- and it makes the
+    # X half unaskable rather than passed, which is what the pass branch says.
+    xorg_up = hostfiles.xorg_running()
+    screens = hostfiles.gpu_screens() if xorg_up else None
 
     if dgpu is None:
         checks.append(Check(
@@ -448,14 +455,26 @@ def session_checks(dgpu: str | None, igpu: str | None) -> list[Check]:
             # question was answered. What was not answered is the wider claim
             # the title used to make -- hence "görünmüyor", and hence a line
             # saying how much was never looked at.
+            #
+            # AND THE BLIND SPOT GREW WHEN THE GREETER CHANGED. The X server's
+            # log was the one patch over it: a root greeter hides from an
+            # unprivileged fd scan but writes its own GPU screens down, so the
+            # count above caught the holder the scan could not. A greeter that
+            # starts no X server writes no such log, so that second source is
+            # not merely clean here -- it was never read, and the pass rests
+            # on the fd scan alone. Saying so is the whole point of this
+            # branch, so it goes in the finding rather than in this comment.
             blind = session.unreadable_processes()
+            no_x = ("" if xorg_up else
+                    "; koşan X sunucusu yok — root greeter'ı yakalayan ikinci "
+                    "kaynak (Xorg günlüğü) bu turda okunmadı")
             checks.append(Check(
                 "seans-pin", SOFT, True, "dGPU'yu tutan bir şey görünmüyor",
                 f"hiçbir okunabilir süreç {where} tutmuyor; ama tarama "
                 f"yetkisiz — {blind.total} süreç okunamadı ({blind.own_uid} "
                 f"tanesi bu kullanıcının) ve kartı tutan bir root süreci "
                 f"oraya düşer (ölçüldü: nvidia-powerd; devirde hook onu "
-                f"kendisi durdurur)",
+                f"kendisi durdurur){no_x}",
             ))
 
     # The name the session half binds to. vfioctl writes the udev rule; the

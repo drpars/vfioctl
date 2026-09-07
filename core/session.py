@@ -171,10 +171,13 @@ def _scan(match) -> list[Holder]:
     WHAT THIS SCAN CANNOT SEE, AND WHY ITS LIMIT IS REPORTED WITH ITS RESULT.
     An unprivileged reader gets only the fd tables it is allowed to trace, so a
     holder can hide from it. One does, and was caught early: the display
-    manager's X greeter runs as root, and it is not missed only because a
-    second source measures it -- the GPU screens it writes into its own log
+    manager's X greeter runs as root, and it was not missed only because a
+    second source measured it -- the GPU screens it writes into its own log
     (hostfiles.gpu_screens). That fix covered the one instance and left the
-    general case open. nvidia-powerd, also root, held eleven fds of
+    general case open, AND THE ONE INSTANCE HAS SINCE OUTLIVED THE FIX: a
+    greeter that starts no X server writes no such log, so on this machine
+    since 2026-09-07 (greetd+tuigreet) the second source is not clean, it is
+    absent. doctor says which of the two it got. nvidia-powerd, also root, held eleven fds of
     /dev/nvidia0 while doctor printed that nothing held the card (measured
     2026-08-19), and it is not only root: setuid and setgid processes of this
     same user drop out of the scan too.

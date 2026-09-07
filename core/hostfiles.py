@@ -126,6 +126,27 @@ The file is global, though, which is the whole gate: on a machine that really
 runs X11 desktops it would also take away their PRIME offload outputs. So
 installing refuses where /usr/share/xsessions/ has anything in it.
 
+WHAT THE GREETER IS TODAY, AND WHY THE FILE IS STILL WRITTEN ANYWAY. Every
+sentence above is a measurement of SDDM, and SDDM stopped being this machine's
+greeter on 2026-09-07: display-manager.service resolves to greetd.service,
+whose configured session is `tuigreet` on VT1 -- a terminal greeter that
+starts no X server. Measured the same day: zero Xorg processes, and
+/usr/share/xsessions/ absent rather than empty. The one X on the machine is a
+Xwayland, which is started by the compositor and never reads xorg.conf.d.
+
+So the switch is inert here, and it is still installed unconditionally, on
+purpose. Gating installation on "an X greeter is in force today" would drop
+the file at the moment it stops being needed and put it back only if someone
+re-ran `vfioctl install` -- but sddm is still installed (sddm-silent-theme
+depends on it, so it does not leave on its own), and switching back to it is a
+systemd change, and no systemd change re-runs this tool. The file costs one
+boot-time read by a server that does not start; the failure it prevents costs
+the whole session.
+
+What does change is the reporting. A GPU-screen count read out of a log whose
+server is gone measures nothing, so the readers gate on a live server --
+xorg_running() below, and the note next to XORG_LOG.
+
 ---------------------------------------------------------------------------
 5. THE SHARED-MEMORY DEVICE FOR LOOKING GLASS (kvmfr)
 
@@ -225,8 +246,15 @@ XORG_AUTOADDGPU = XORG_CONF_DIR / "20-vfio-no-autoaddgpu.conf"
 # X11 session desktop entries. Empty or absent means no X11 desktop is offered
 # on this machine, which is what makes a global AutoAddGPU switch acceptable.
 XSESSIONS = Path("/usr/share/xsessions")
-# Where the running server says what it did. Only useful as a "before/after":
-# it describes the Xorg that is up now, not the one the next boot will start.
+# Where an X server said what it did. Only useful as a "before/after": it
+# describes the server that wrote it, not the one the next boot will start --
+# and NOT NECESSARILY ONE THAT IS STILL RUNNING. The file outlives its server
+# and is not cleared at shutdown: measured 2026-09-07, three hours after this
+# machine stopped starting Xorg at all, /var/log/Xorg.0.log was still there,
+# still holding the last SDDM boot's session ("Server terminated successfully"
+# at its own +1692 s, from a boot that had already ended). Reading it without
+# asking whether a server is up answers a question about a dead process, so
+# every reader here pairs it with xorg_running().
 XORG_LOG = Path("/var/log/Xorg.0.log")
 # Xorg logs a GPU screen as "NVIDIA(G0)"; the primary screen would be
 # "NVIDIA(0)". The G is the whole distinction being checked.
@@ -366,7 +394,13 @@ AUTOADDGPU_CONF = """\
 # Xorg adds the card from the udev backend as a secondary GPU screen, loads
 # nvidia_drv.so for it and holds /dev/nvidia0 open for the whole session --
 # even though it draws nothing there. Handing the card to a VM then makes the
-# kernel kill the greeter's server, and SDDM ends the user's session with it.
+# kernel kill the greeter's server, and the display manager ends the user's
+# session with it. Measured against SDDM, which is what this machine ran until
+# 2026-09-07.
+#
+# A greeter that starts no X server -- greetd+tuigreet, this machine since
+# then -- never reads this file. It is written anyway: nothing re-runs vfioctl
+# when a display manager is swapped back, and an unread file costs nothing.
 #
 # The primary screen is unaffected: it is not a GPU device and does not come
 # from the udev backend. This file is global, so it is only installed on a
@@ -505,12 +539,39 @@ def x11_sessions() -> list[str]:
         return []
 
 
+def xorg_running() -> int:
+    """X servers up right now, counted from /proc rather than asked of pgrep.
+
+    Xwayland does not count and does not have to be excluded by hand: comm is
+    matched whole, and the compositor's server is "Xwayland". Reading /proc
+    directly also keeps the pattern off a command line, which is where pgrep's
+    -f would have found this process itself.
+
+    Zero is the answer this machine gives since it moved to greetd+tuigreet on
+    2026-09-07, and it is the reason gpu_screens() below is never read alone.
+    """
+    count = 0
+    for entry in Path("/proc").glob("[0-9]*"):
+        try:
+            if (entry / "comm").read_text(encoding="utf-8").strip() == "Xorg":
+                count += 1
+        except OSError:
+            continue  # the process exited between the glob and the read
+    return count
+
+
 def gpu_screens() -> int | None:
-    """NVIDIA GPU screens the *running* X server created; None if unreadable.
+    """NVIDIA GPU screens the X server that wrote XORG_LOG created; None if
+    the log is unreadable.
 
     This answers "is it in effect yet", not "is the file right": the log
-    belongs to the server that is up now, which on a machine that has not
+    belongs to the server that wrote it, which on a machine that has not
     rebooted was started before the file existed.
+
+    IT DOES NOT SAY THAT SERVER IS ALIVE -- see XORG_LOG. A caller that reads
+    this without xorg_running() will report a screen count for a server that
+    ended one or more boots ago, and it will read as a live finding, because a
+    count is a number and nothing about it looks stale.
     """
     try:
         return XORG_LOG.read_text(encoding="utf-8", errors="replace").count(
@@ -665,7 +726,9 @@ def managed_files(
         ),
         Managed(
             "xorg-autoaddgpu", XORG_AUTOADDGPU, AUTOADDGPU_CONF,
-            "SDDM greeter'ının Xorg'unu dGPU'dan uzak tutar — kalkarsa sıcak devir kalkar",
+            "X greeter'ının sunucusunu dGPU'dan uzak tutar — kalkarsa sıcak "
+            "devir kalkar; X sunucusu başlatmayan greeter'da (greetd+tuigreet) "
+            "okunmaz, yine de yazılır",
         ),
         Managed(
             "kvmfr-modules-load", MODULES_LOAD_KVMFR, MODULES_LOAD_CONTENT,

@@ -657,8 +657,9 @@ unload_blame() {
     done
     # The usual culprit is a PRIME-offloaded process (a game, or a browser
     # started with __NV_PRIME_RENDER_OFFLOAD) that has to be closed first. On
-    # this machine it has also been SDDM's X greeter, which never let the card
-    # go from boot.
+    # this machine it was also SDDM's X greeter, which never let the card go
+    # from boot -- that one is history since 2026-09-07: the greeter is
+    # greetd+tuigreet now and starts no X server at all.
     log "  holders: $(fuser -v /dev/nvidia* 2>&1 | tr '\n' ' ')"
 }
 

@@ -340,10 +340,33 @@ def journal_since(since: str) -> list[str]:
 
 def session_state() -> str:
     """The display manager and its X server -- the two that die together when a
-    handover takes the greeter's card away."""
-    sddm = _sh(["systemctl", "is-active", "sddm"], timeout=10)[1]
-    xorg = _sh(["pgrep", "-c", "Xorg"], timeout=10)[1] or "0"
-    return f"sddm={sddm} Xorg={xorg} süreç"
+    handover takes the greeter's card away.
+
+    THE GREETER IS READ BY ROLE, NOT BY NAME, and the name is exactly what
+    changed under this line. It used to ask `systemctl is-active sddm`, which
+    on 2026-09-07 started answering "inactive" forever -- not because the
+    greeter was down but because the machine moved to greetd, and sddm is not
+    the greeter any more. That is a clean negative for a question nobody
+    asked: a round would print "sddm=inactive Xorg=0" and read as "the greeter
+    is not holding the card", when what it measured was the absence of a
+    greeter it no longer has. display-manager.service is the alias systemd
+    gives whichever one is enabled, so it names the greeter that is actually
+    in force; LoadState separates "none is enabled" from "one is, and it is
+    down".
+    """
+    out = _sh(["systemctl", "show", "-p", "Id", "-p", "ActiveState",
+               "-p", "LoadState", "display-manager.service"], timeout=10)[1]
+    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    if not fields:
+        # A timeout or an exec failure comes back as prose, not key=value, and
+        # printing "greeter=?(?)" for it would look like a measurement.
+        greeter = f"greeter=okunamadı ({out.splitlines()[0] if out else 'boş'})"
+    elif fields.get("LoadState") == "not-found":
+        greeter = "greeter=yok (etkin display manager yok)"
+    else:
+        greeter = (f"greeter={fields.get('Id', '?')}"
+                   f"({fields.get('ActiveState', '?')})")
+    return f"{greeter} Xorg={hostfiles.xorg_running()} süreç"
 
 
 def hook_log_lines() -> int:
@@ -446,13 +469,20 @@ def preflight(target: Target) -> bool:
     else:
         print("   nvidia-smi süreçleri: yok")
 
-    screens = hostfiles.gpu_screens()
-    if screens:
-        print(f"   Xorg NVIDIA GPU screen: {screens}  <-- AutoAddGPU düzeltmesi "
-              "yürürlükte değil")
-        ok = False
+    # The log outlives its server, so the count is only about a holder while a
+    # server is up to hold anything -- hostfiles.XORG_LOG says what reading it
+    # alone would have claimed.
+    if not hostfiles.xorg_running():
+        print("   Xorg NVIDIA GPU screen: konusuz — koşan X sunucusu yok")
     else:
-        print(f"   Xorg NVIDIA GPU screen: {screens if screens == 0 else 'okunamadı'}")
+        screens = hostfiles.gpu_screens()
+        if screens:
+            print(f"   Xorg NVIDIA GPU screen: {screens}  <-- AutoAddGPU "
+                  "düzeltmesi yürürlükte değil")
+            ok = False
+        else:
+            print("   Xorg NVIDIA GPU screen: "
+                  f"{screens if screens == 0 else 'okunamadı'}")
 
     nodes = session.open_dev_nodes(comp)
     # Every DRM node is printed with the card it belongs to. The name alone is

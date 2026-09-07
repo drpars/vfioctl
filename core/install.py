@@ -391,14 +391,22 @@ def verify(layout: Layout, wanted_mb: int | None = None) -> int:
         _bad(f"{icard} master-of-seat taşımıyor ({' '.join(itags)})")
         rc |= 1
 
-    screens = hostfiles.gpu_screens()
-    if screens is None:
-        _warn("Xorg günlüğü okunamadı — dosya yerinde, etkisi sonraki boot'ta")
-    elif screens == 0:
-        _ok("Xorg'un NVIDIA GPU screen'i yok")
+    # "Is the switch in effect" is a question about a running server, and the
+    # log alone cannot answer it: it stays on disk after its server exits, so
+    # without this gate the branch below would report a count from an earlier
+    # boot as a live finding (hostfiles.XORG_LOG carries the measurement).
+    if not hostfiles.xorg_running():
+        _ok("koşan X sunucusu yok — AutoAddGPU sorusu bu greeter'da konusuz, "
+            "dosya bir sonraki X greeter'ı için yerinde")
     else:
-        _warn(f"koşan Xorg'da {screens} NVIDIA GPU screen var — dosya yerinde "
-              "ama bu sunucu ondan önce başlamış; yeniden başlatmada düşer")
+        screens = hostfiles.gpu_screens()
+        if screens is None:
+            _warn("Xorg günlüğü okunamadı — dosya yerinde, etkisi sonraki boot'ta")
+        elif screens == 0:
+            _ok("Xorg'un NVIDIA GPU screen'i yok")
+        else:
+            _warn(f"koşan Xorg'da {screens} NVIDIA GPU screen var — dosya yerinde "
+                  "ama bu sunucu ondan önce başlamış; yeniden başlatmada düşer")
 
     # THE SESSION HALF: WARNED ABOUT, NOT REFUSED. It is not this tool's to
     # write (core/session.py says why), so it is measured here the same way
