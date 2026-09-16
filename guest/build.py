@@ -4212,13 +4212,25 @@ def guest_setup(a, name: str) -> int:
         if not run_guest_script(name, WINDOWS / "nvidia.ps1", [], timeout=2400):
             say("ADIM DÜŞTÜ -- kartın sürücüsü kurulamadı.")
             return 1
-        stuck = [d for d in display_devices(name)
-                 if (d.get("InstanceId") or "").upper().startswith("PCI\\")
-                 and QXL_HWID not in (d.get("InstanceId") or "").upper()
-                 and d.get("Problem") not in (0, None)]
-        for device in stuck:
+        # CM_PROB_PHANTOM describes a device the guest REMEMBERS, not one it
+        # has, so it belongs outside the verdict -- the rule settled_pnp()
+        # already follows for USB. These rows became reachable the day this
+        # guest also started booting on bare metal: the host's iGPU and the
+        # card's bare-metal PCI location each leave a node behind, and neither
+        # is this round's device. Measured 2026-09-16 on win11-nvme -- two
+        # Code 45 rows failed the step while the live card read problem=0 and
+        # nvidia.ps1 reported it running.
+        seen = [d for d in display_devices(name)
+                if (d.get("InstanceId") or "").upper().startswith("PCI\\")
+                and QXL_HWID not in (d.get("InstanceId") or "").upper()
+                and d.get("Problem") not in (0, None)]
+        stuck = [d for d in seen if d.get("Problem") != PNP_PHANTOM]
+        for device in seen:
             say(f"  PnP: {device.get('Status')} problem={device.get('Problem')} "
                 f"{device.get('FriendlyName')} [{device.get('InstanceId')}]")
+        if seen and not stuck:
+            say(f"  ({len(seen)} satırın hepsi Kod {PNP_PHANTOM} -- eski kayıt, "
+                "hüküm dışı)")
         if stuck:
             say("ADIM DÜŞTÜ -- devredilen ekran cihazı sürücüden sonra da "
                 "çalışmıyor.")
