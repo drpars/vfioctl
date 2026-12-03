@@ -20,6 +20,18 @@
 #     the wrong code once (2026-08-17: the installed package would have written
 #     two udev rules back to their address-based form). It only reads; writing
 #     /etc stays `vfioctl install`, asked for by name.
+#   * THE CHECK REPORTS, IT DOES NOT FAIL THE RUN. The script is also the
+#     first-install path (README), and on a first install /etc is empty, so the
+#     check differs by definition; on a machine no profile covers it has nothing
+#     to compare and `install` would not run there anyway. Both used to end in
+#     rc=1 under "the installed code would write /etc differently -- run
+#     vfioctl install", a wrong next step for the second. The check's own lines
+#     say what differs; the script's rc says whether the package went in.
+#
+# Missing runtime dependencies (depends= in the PKGBUILD) are installed by
+# makepkg -s, as the README's earlier `makepkg -si` did, and pacman asks for
+# them itself: no --noconfirm there, because those are packages this script
+# did not build.
 #   * OLD PACKAGES DO NOT PILE UP. makepkg leaves every build in the checkout;
 #     the two newest are kept, the newer to install and the older to go back to.
 #
@@ -92,7 +104,7 @@ echo "hedef  : $want"
 if [[ $have == "$want" && $force -eq 0 ]]; then
 	echo "Zaten kurulu -- derleme atlandı (yeniden kurmak için --force)."
 else
-	makepkg -fc
+	makepkg -sfc
 	if [[ ! -f $pkgfile ]]; then
 		echo "HATA: makepkg bitti ama $pkgfile yok" >&2
 		exit 1
@@ -129,6 +141,7 @@ check_rc=$?
 set -e
 if ((check_rc != 0)); then
 	echo
-	echo "UYARI: kurulu kod /etc'yi farklı yazardı (rc=$check_rc). Uygulamak: vfioctl install"
+	echo "Paket kuruldu; yukarıdaki fark host tarafının (/etc) durumu, paketin değil."
+	echo "İlk kurulumda beklenir. Sıradaki adım: vfioctl doctor"
 fi
-exit "$check_rc"
+exit 0
