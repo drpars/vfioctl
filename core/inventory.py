@@ -757,7 +757,55 @@ def _guest_header(guests) -> str:
     return f"{len(guests.read)} tanım okundu ({', '.join(guests.read)})"
 
 
-def report(profile_name: str | None = None) -> int:
+# The verdicts as the JSON contract spells them (docs/JSON.md). The Turkish
+# constants above are what the text prints and what build.py compares against;
+# a consumer of the JSON gets words that do not change with the wording.
+VERDICT_KEYS = {CANDIDATE: "candidate", WARN: "warn", REFUSE: "refuse"}
+
+
+def item_dict(item: Item) -> dict:
+    """One row as the JSON contract carries it. Shared with guest/build.py's
+    `usb --json`, so the two cannot describe the same device two ways."""
+    return {
+        "bus": item.bus,
+        "ident": item.ident,
+        "ids": item.ids,
+        "title": item.title,
+        "driver": item.driver or None,
+        "verdict": VERDICT_KEYS[item.verdict],
+        "reasons": list(item.reasons),
+        "iommu_group": item.group,
+        "note": item.note,
+        "claimed_by": list(item.claimed_by),
+        "lent_to": list(item.lent_to),
+    }
+
+
+def guests_dict(guests) -> dict:
+    """How much of claimed_by/lent_to is a measurement -- the header's facts."""
+    return {"known": guests.known, "read": list(guests.read),
+            "unread": list(guests.unread), "detail": guests.detail or None}
+
+
+def _report_json(p: Profile | None, guests, pci: list[Item], usb: list[Item],
+                 bridges: int) -> int:
+    import json
+    import sys
+
+    json.dump({
+        "schema": 1,
+        "command": "inventory",
+        "profile": p.name if p else None,
+        "guests": guests_dict(guests),
+        "pci": [item_dict(i) for i in pci],
+        "usb": [item_dict(i) for i in usb],
+        "bridges_omitted": bridges,
+    }, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+def report(profile_name: str | None = None, as_json: bool = False) -> int:
     """Read the machine and print what could move. Writes nothing, ever.
 
     IT REACHES LIBVIRT FROM HERE, AND ONLY FROM HERE. core.domains is asked once
@@ -771,22 +819,24 @@ def report(profile_name: str | None = None) -> int:
     machine = probe.read_machine()
     p = (profile_mod.by_name(profile_name) if profile_name
          else profile_mod.select(machine.dmi_vendor, machine.dmi_product))
+    guests = domains.read()
+    claims = host_storage_claims()
+    usb_devices = probe.usb_devices()
+    pci, bridges = pci_items(machine, p, claims, usb_devices)
+    usb = usb_items(usb_devices, claims)
+    annotate_claimants(pci + usb, guests)
+
+    if as_json:
+        return _report_json(p, guests, pci, usb, bridges)
 
     print(f"Makine   : {machine.dmi_vendor or '?'} {machine.dmi_product or '?'}")
     print(f"Profil   : {p.name if p else paint('yok — yalnızca donanım okundu', '33')}")
-    guests = domains.read()
     print(f"Misafir  : {_guest_header(guests)}")
     print()
     print(paint("Envanter yalnızca rapordur: v1 GPU'dan başka hiçbir cihazı "
                  "devretmez (K14).", "2"))
     print(paint(LEGEND, "2"))
     print()
-
-    claims = host_storage_claims()
-    usb_devices = probe.usb_devices()
-    pci, bridges = pci_items(machine, p, claims, usb_devices)
-    usb = usb_items(usb_devices, claims)
-    annotate_claimants(pci + usb, guests)
 
     print(paint("PCI — devir birimi IOMMU grubudur, cihaz değil", "1"))
     for item in pci:

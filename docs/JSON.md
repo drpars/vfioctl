@@ -62,3 +62,36 @@ girmez, çünkü ACL satırını yazan `install`'dur.
 **`dgpu` anahtarı iki soruyu taşır** (K21'in dördüncü sorusu): profil varken
 "profildeki dGPU bulundu", yoksa "devredilebilecek bir dGPU var". Hangisi
 olduğunu üst düzeydeki `profile` söyler.
+
+## Aygıt satırı (`device`) — `inventory` ve `guest usb` ortak
+
+İki komut aynı nesneyi basar (`core.inventory.item_dict`), yani aynı aygıt
+iki yerde iki türlü tarif edilemez.
+
+| Alan | Değer |
+|---|---|
+| `bus` | `pci` · `usb` |
+| `ident` | PCI: tam adres (`0000:01:00.0`); USB: host'taki sysfs düğümü (`1-4`) — aynı `ids`'i taşıyan iki aygıtı **bu** ayırır |
+| `ids` | `vendor:product` (küçük harf) — libvirt `<hostdev>`'in ve `guest usb --attach`'in anahtarı |
+| `title` | görüntü metni |
+| `driver` | bağlı sürücü ya da `null` |
+| `verdict` | `candidate` (✓, ölçülen bedel yok) · `warn` (!, host bir işlevini kaybeder — **engellemez**) · `refuse` (✗, devredilemez) |
+| `reasons` | görüntü metni satırları: bedel ya da red gerekçesi |
+| `iommu_group` | PCI'da grup numarası (dize), USB'de `null` |
+| `note` | görüntü metni ya da `null` |
+| `claimed_by` | domain'in **kalıcı tanımında** bu aygıtı isteyen domain adları |
+| `lent_to` | **şu an** koşan ve aygıtı tutan domain adları — kapanınca biter |
+
+Engelleyen tek değer `refuse`'tur; `warn` uyarır, durdurmaz.
+
+## `vfioctl inventory --json`
+
+Çıkış kodu sabit `0` — envanter verdikt taşımaz, rapordur (K14).
+
+| Anahtar | Anlam |
+|---|---|
+| `profile` | profil adı ya da `null` |
+| `guests` | `known` (libvirt sorulabildi mi), `read`, `unread` (cevap vermeyen domain'ler), `detail` — `claimed_by`/`lent_to` **ancak `known` ise** ölçümdür; `unread` boş değilse eksik olabilir |
+| `pci` | `device` dizisi — köprüler/PCIe portları hariç |
+| `usb` | `device` dizisi |
+| `bridges_omitted` | listelenmeyen köprü sayısı |

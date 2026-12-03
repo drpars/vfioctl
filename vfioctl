@@ -74,7 +74,7 @@ def cmd_doctor(args) -> int:
 
 
 def cmd_inventory(args) -> int:
-    return inventory.report(args.profile)
+    return inventory.report(args.profile, as_json=args.json)
 
 
 def cmd_profiles(args) -> int:
@@ -189,6 +189,8 @@ def main() -> int:
     # the gate is closed -- what it lists is why.
     inv = sub.add_parser("inventory", help="devredilebilecek cihazları listele "
                                            "ve her birinin host'a bedelini söyle")
+    inv.add_argument("--json", action="store_true",
+                     help="makinece okunur çıktı (sözleşme: docs/JSON.md)")
     inv.set_defaults(func=cmd_inventory)
 
     pl = sub.add_parser("profiles", help="tanınan makineleri listele")
