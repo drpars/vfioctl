@@ -205,16 +205,27 @@ def default_disk(name: str) -> Path:
     recreated win11-test's orphaned image under another guest's name. A path
     derived from the name can only ever be that name's own, which is what both
     build and owned_image() need it to be. For the default name it is the same
-    file as before.
-
-    The name reaches the filesystem here before libvirt ever sees it -- build
-    unlinks the image before it defines the domain -- so libvirt's own refusal
-    of '/' in a domain name comes too late to keep `--name ../x` inside IMAGES.
+    file as before. That the name is a single path component is domain_name()'s
+    job, at the parser.
     """
-    if "/" in name or name in ("", ".", ".."):
-        die(f"geçersiz domain adı: {name!r} -- varsayılan imaj yolu addan "
-            f"türetiliyor ({IMAGES}/<ad>.qcow2), ad bir yol parçası olamaz.")
     return IMAGES / f"{name}.qcow2"
+
+
+def domain_name(value: str) -> str:
+    """argparse type for --name: a single path component, or a parse error.
+
+    The name reaches the filesystem before libvirt ever sees it -- build
+    unlinks default_disk(name) and the `<name>-unattend` work directory before
+    it defines the domain, and clean rmtree()s that directory -- so libvirt's
+    own refusal of '/' in a domain name comes too late to keep `--name ../x`
+    inside IMAGES. Checked at the parser so that every subcommand gets it,
+    including a build given an explicit --disk.
+    """
+    if "/" in value or value in ("", ".", ".."):
+        raise argparse.ArgumentTypeError(
+            f"geçersiz domain adı: {value!r} -- ad {IMAGES} altında dosya ve "
+            f"dizin adına dönüşüyor, bir yol parçası olamaz")
+    return value
 
 # The size `--size` falls back to. It is a fallback and not an argparse default
 # so that giving the flag stays distinguishable from not giving it -- mode 2
@@ -5804,7 +5815,7 @@ def main(argv: list[str] | None = None) -> int:
         # here, where the docstring becomes output and nowhere else.
         epilog=provenance.rewrite(__doc__ or ""),
     )
-    p.add_argument("--name", default=DEFAULT_NAME,
+    p.add_argument("--name", default=DEFAULT_NAME, type=domain_name,
                    help=f"domain adı (varsayılan: {DEFAULT_NAME})")
     # No argparse default: an explicitly given --disk has to stay
     # distinguishable from an absent one, because mode 2 refuses the
