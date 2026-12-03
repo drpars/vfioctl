@@ -193,11 +193,28 @@ HERE = Path(__file__).resolve().parent
 TEMPLATES = HERE / "templates"
 IMAGES = Path.home() / ".images"
 
-# The image `--disk` falls back to. It is a fixed name and not one derived from
-# --name, which is why owned_image() asks the domain first and reaches this
-# only when there is no domain to ask.
 DEFAULT_NAME = "win11-test"
-DEFAULT_DISK = IMAGES / f"{DEFAULT_NAME}.qcow2"
+
+
+def default_disk(name: str) -> Path:
+    """The image `--disk` falls back to: derived from --name, never shared.
+
+    IT USED TO BE ONE FIXED PATH (win11-test.qcow2) FOR EVERY NAME, and build
+    acted on it: `--name winA build` without --disk was refused by guard() when
+    win11-test was defined, and when it was not, the round unlinked and
+    recreated win11-test's orphaned image under another guest's name. A path
+    derived from the name can only ever be that name's own, which is what both
+    build and owned_image() need it to be. For the default name it is the same
+    file as before.
+
+    The name reaches the filesystem here before libvirt ever sees it -- build
+    unlinks the image before it defines the domain -- so libvirt's own refusal
+    of '/' in a domain name comes too late to keep `--name ../x` inside IMAGES.
+    """
+    if "/" in name or name in ("", ".", ".."):
+        die(f"geçersiz domain adı: {name!r} -- varsayılan imaj yolu addan "
+            f"türetiliyor ({IMAGES}/<ad>.qcow2), ad bir yol parçası olamaz.")
+    return IMAGES / f"{name}.qcow2"
 
 # The size `--size` falls back to. It is a fallback and not an argparse default
 # so that giving the flag stays distinguishable from not giving it -- mode 2
@@ -829,31 +846,24 @@ def domain_system_image(name: str) -> Path | None:
 def owned_image(a) -> Path | None:
     """The qcow2 this invocation may act on, or None when there is none.
 
-    ASK THE DOMAIN BEFORE FALLING BACK TO THE FLAG'S DEFAULT, because the
-    default is a fixed path (win11-test.qcow2) and not something derived from
-    --name. Mode 2 made that reachable: a domain whose system disk is a
-    physical controller has no image at all, and a `clean` that still went by
-    the default would delete a file belonging to a different guest -- while a
-    `passthrough` would refuse itself, because that same file is claimed by the
-    domain it actually belongs to.
+    ASK THE DOMAIN BEFORE FALLING BACK TO THE FLAG'S DEFAULT. The domain's own
+    definition is the answer while there is one: a mode-2 domain's system disk
+    is a physical controller and it has no image at all, and a mode-1 domain
+    may have been built with an explicit --disk somewhere else.
 
     The default stays as the last answer rather than being removed: a round
     that died between `qemu-img create` and `define` leaves an image with no
-    domain to ask, and finishing that clean-up is what `clean` is for.
-
-    BUT IT IS ONLY AN ANSWER FOR THE NAME IT BELONGS TO. The default path is
-    fixed and does not follow --name, so handing it to any other name is the
-    same defect one layer down: `clean --name winA` on a domain that was never
-    defined would delete win11-test's image, and guard() only objects while
-    some *other defined* domain still claims that file. Mode 2 has no
-    half-finished round of its own to finish either -- it never creates an
-    image at all.
+    domain to ask, and finishing that clean-up is what `clean` is for. It is
+    default_disk(name), so it is only ever this name's own path -- the fixed
+    win11-test.qcow2 it replaced had to be withheld from every other name,
+    because `clean --name winA` on a never-defined domain would have deleted
+    win11-test's image.
     """
     if a.disk:
         return Path(a.disk)
     if domain_exists(a.name):
         return domain_system_image(a.name)
-    return DEFAULT_DISK if a.name == DEFAULT_NAME else None
+    return default_disk(a.name)
 
 
 # THE GUARDS READ WITH NO TIMEOUT, AND THAT IS THE WHOLE POINT OF PASSING ONE.
@@ -4950,7 +4960,8 @@ def cmd_build(a):
             "Kuruluma ait bayraklar (--user, --locale, --win-iso …) bu turda "
             "karşılıksızdır.")
 
-    disk = None if system_nvme else Path(a.disk or DEFAULT_DISK)
+    disk = (None if system_nvme
+            else Path(a.disk) if a.disk else default_disk(a.name))
     guard(a.name, disk)
 
     # qemu-img is mode 1's tool: mode 2 creates no image. xorriso builds the
@@ -5798,9 +5809,10 @@ def main(argv: list[str] | None = None) -> int:
     # No argparse default: an explicitly given --disk has to stay
     # distinguishable from an absent one, because mode 2 refuses the
     # combination and `clean` asks the domain before falling back. The
-    # fallback itself is DEFAULT_DISK, resolved in owned_image().
+    # fallback itself is default_disk(--name), resolved in owned_image() and
+    # cmd_build.
     p.add_argument("--disk", default="",
-                   help=f"sistem diski imajı (varsayılan: {DEFAULT_DISK}; "
+                   help=f"sistem diski imajı (varsayılan: {IMAGES}/<ad>.qcow2; "
                         f"domain tanımlıysa önce onunki sorulur)")
 
     sub = p.add_subparsers(dest="cmd", required=True)
