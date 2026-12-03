@@ -95,3 +95,41 @@ Engelleyen tek değer `refuse`'tur; `warn` uyarır, durdurmaz.
 | `pci` | `device` dizisi — köprüler/PCIe portları hariç |
 | `usb` | `device` dizisi |
 | `bridges_omitted` | listelenmeyen köprü sayısı |
+
+## `vfioctl guest --name X status --json`
+
+Çıkış kodu `0`, domain tanımsızken de (`exists: false`, gerisi `null`/boş).
+
+| Anahtar | Anlam |
+|---|---|
+| `name`, `exists` | domain adı; tanımlı mı |
+| `state` | libvirt'in `domstate`'i olduğu gibi (`running`, `shut off`, …) ya da `null` |
+| `agent` | misafir ajanı `guest-ping`'e cevap veriyor mu; domain koşmuyorsa `false` |
+| `card` | domain'in tanımındaki NVMe **olmayan** PCI işlevleri, yoksa `null` |
+| `card.functions[]` | `address`, `driver` (host'ta şu an bağlı sürücü, `(none)` olabilir) |
+| `card.holder` | `host` — en az bir işlev host sürücüsünde · `guest` — hepsi `vfio-pci` ve domain koşuyor · `vfio-pci` — hepsi `vfio-pci` ama **bu** domain koşmuyor (başka misafir ya da boşta) |
+| `nvme[]` | domain'e verilmiş NVMe denetleyicileri: `address`, `driver`, `system` (domain bundan mı açılıyor — kendi kaydına göre), `record` (vfioctl'in kimlik kaydı ya da `null`) |
+| `usb[]` | domain'in **şu an** tuttuğu USB aygıtları, `vendor:product` — ödünç kalıcı değil, kapalıyken boş |
+
+Secure Boot, SMBIOS ve Looking Glass satırları metinde var, burada henüz yok.
+
+## `vfioctl guest --name X usb --json`
+
+Bayraksız `usb`'nin tablosu. `--attach`/`--detach` ile birlikte verilmez
+(rc=1). Domain tanımsızsa rc=1, stderr. Domain kapalıyken de koşar.
+
+| Anahtar | Anlam |
+|---|---|
+| `name`, `state` | domain adı ve `domstate` |
+| `devices[]` | host'taki her USB aygıtı: `device` satırı **artı** `in_guest` ve `ambiguous` |
+| `devices[].in_guest` | domain bu `vendor:product`'ı tutuyor — aynı çifti taşıyan **her** satırda `true`, çünkü libvirt çifti kaydeder, düğümü değil |
+| `devices[].ambiguous` | host'ta aynı `ids`'i taşıyan başka aygıt var — `--attach` bunu **reddeder** |
+| `missing_from_host` | misafirin tuttuğu ama host'ta artık olmayan çiftler (ödünçteyken çıkarılmış) |
+
+Seçilebilir liste için: `in_guest` ise `--detach <ids>`; değilse ve
+`verdict != refuse` ve `!ambiguous` ise `--attach <ids>`.
+
+*Ölçüm kapsamı (2026-12-03):* iki komut kapalı ve tanımsız domain'le koşturuldu;
+koşan misafir dalları (`holder: guest`, dolu `usb`/`nvme`, `in_guest: true`,
+`missing_from_host`) koşturulmadı — aynı yardımcıların metin kipindeki
+okumasına dayanıyor.

@@ -2850,7 +2850,12 @@ def cmd_usb(a):
     devices = probe.usb_devices()
     held = domain_usb(a.name)
 
+    if a.json and (a.attach or a.detach):
+        die("--json yalnız durum tablosu içindir; --attach/--detach ile "
+            "birlikte verilmez")
     if not (a.attach or a.detach):
+        if a.json:
+            return _usb_status_json(a.name, devices, held, inventory)
         return _usb_status(a.name, devices, held, inventory, probe)
 
     ids = a.attach or a.detach
@@ -3110,6 +3115,43 @@ def _usb_move(name: str, vendor: str, product: str,
             f"bağlı ({', '.join(after)}) -- iki sahip. Host sürücüsü aygıtı "
             "bırakmadıkça misafir onu başlatamaz.")
     return 0
+
+
+def _usb_status_json(name: str, devices: list, held: list, inventory) -> int:
+    """`usb --json`: the status table as data, for one toggle list (D7).
+
+    THE ROWS ARE core.inventory's, NOT A SECOND DESCRIPTION. usb_items() runs
+    the same usb_verdict() _usb_status() calls, and item_dict() is the shape
+    `inventory --json` prints, so vfioctl-tui gets one row format for a device
+    wherever it reads one.
+
+    `ambiguous` IS THE REFUSAL --attach WOULD GIVE, SAID UP FRONT. libvirt
+    matches on vendor:product, so two devices carrying the same pair cannot be
+    told apart by it; cmd_usb refuses that attach, and a list that offered the
+    row would offer a toggle that always fails. For the same reason `in_guest`
+    is true for every device sharing a held pair: the domain's record names the
+    pair, not the node.
+    """
+    from collections import Counter
+
+    held_ids = {f"{v}:{p}" for v, p in held}
+    count = Counter(d.ids for d in devices)
+    rows = []
+    for item in inventory.usb_items(devices, inventory.host_storage_claims()):
+        row = inventory.item_dict(item)
+        row["in_guest"] = item.ids in held_ids
+        row["ambiguous"] = count[item.ids] > 1
+        rows.append(row)
+    return emit_json({
+        "schema": 1,
+        "command": "guest usb",
+        "name": name,
+        "state": domain_state(name),
+        "devices": rows,
+        # Held by the guest, gone from the host: unplugged while lent. The
+        # domain keeps asking for it and the next attach of the pair collides.
+        "missing_from_host": sorted(held_ids - set(count)),
+    })
 
 
 def _usb_status(name: str, devices: list, held: list, inventory, probe) -> int:
@@ -5300,6 +5342,65 @@ def cmd_build(a):
     return guest_setup(a, a.name)
 
 
+def emit_json(doc: dict) -> int:
+    """Write one contract document to stdout (docs/JSON.md) and return 0."""
+    json.dump(doc, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0
+
+
+def _status_json(name: str) -> int:
+    """`status --json`: the four facts vfioctl-tui's dashboard needs (D4).
+
+    State, agent, where the card is, and which controllers and USB devices the
+    domain holds -- each read by the same helper the rest of this file uses, so
+    the document cannot disagree with `passthrough`, `nvme` or `usb`. The
+    Secure Boot / SMBIOS / Looking Glass lines of the text are not here yet:
+    no consumer has asked, and adding a key later does not bump the schema.
+
+    WHO HOLDS THE CARD IS READ, NOT INFERRED FROM THE STATE. A running domain
+    whose functions are still on the host driver is exactly the failure the
+    hook exists to prevent, so `holder` comes from each function's driver and
+    the state only says whose vfio-pci it is.
+    """
+    exists = domain_exists(name)
+    doc: dict = {"schema": 1, "command": "guest status", "name": name,
+                 "exists": exists, "state": None, "agent": None,
+                 "card": None, "nvme": [], "usb": []}
+    if not exists:
+        return emit_json(doc)
+
+    state = domain_state(name)
+    running = state == "running"
+    doc["state"] = state
+    doc["agent"] = agent_ping(name) if running else False
+
+    claimed = sorted(pci_claims(name))
+    nvme = [addr for addr in claimed if _is_nvme(addr)]
+    card = [addr for addr in claimed if addr not in nvme]
+    if card:
+        drivers = {addr: host_driver_of(addr) for addr in card}
+        if any(d != "vfio-pci" for d in drivers.values()):
+            holder = "host"
+        else:
+            holder = "guest" if running else "vfio-pci"
+        doc["card"] = {
+            "functions": [{"address": a, "driver": d} for a, d in drivers.items()],
+            "holder": holder,
+        }
+
+    system = system_nvme_of(name)
+    records = nvme_records(name)
+    doc["nvme"] = [{
+        "address": addr,
+        "driver": host_driver_of(addr),
+        "system": bool(system and system[0].lower() == addr.lower()),
+        "record": records.get(addr.lower()),
+    } for addr in nvme]
+    doc["usb"] = [f"{v}:{p}" for v, p in domain_usb(name)]
+    return emit_json(doc)
+
+
 def cmd_status(a):
     """Where the guest is now -- and, when it can be asked, which Looking Glass.
 
@@ -5322,6 +5423,8 @@ def cmd_status(a):
     host; only the guest can say whether it sees them and whether Windows
     calls itself licensed -- which is the one sentence the feature is for.
     """
+    if a.json:
+        return _status_json(a.name)
     print(f"domain : {a.name} -> {domain_state(a.name)}")
     if domain_exists(a.name):
         alive = agent_ping(a.name)
@@ -5945,6 +6048,8 @@ def main(argv: list[str] | None = None) -> int:
     b.set_defaults(func=cmd_build)
 
     s = sub.add_parser("status", help="domain ve ajan durumu")
+    s.add_argument("--json", action="store_true",
+                   help="makinece okunur çıktı (sözleşme: docs/JSON.md)")
     s.set_defaults(func=cmd_status)
 
     sb = sub.add_parser("secureboot",
@@ -5995,6 +6100,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="aygıtı koşan misafire ver (ör. 8087:0032)")
     u.add_argument("--detach", metavar="VENDOR:PRODUCT", default="",
                    help="aygıtı host'a geri al")
+    u.add_argument("--json", action="store_true",
+                   help="durum tablosunu makinece okunur ver "
+                        "(sözleşme: docs/JSON.md)")
     u.set_defaults(func=cmd_usb)
 
     nv = sub.add_parser("nvme",
