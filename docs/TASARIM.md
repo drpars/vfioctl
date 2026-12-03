@@ -1,9 +1,10 @@
 # vfioctl — tasarım gerekçeleri
 
-Bu belge, [README](../README.md)'nin *"neden böyle"* yarısıdır: hangi kararın
-neyi önlediği, hangi yolun ölçülüp elendiği, hangi bayrağın neden var olmadığı.
+Bu belge, [README](../README.md) ve [kurulum rehberinin](KURULUM.md) *"neden
+böyle"* yarısıdır: hangi kararın neyi önlediği, hangi yolun ölçülüp elendiği,
+hangi bayrağın neden var olmadığı.
 
-README'den ayrıldı çünkü iki farklı okuyucusu var. **README'yi kurulum yapmak
+README'den ayrıldı çünkü iki farklı okuyucusu var. **Rehberi kurulum yapmak
 için okursunuz** — sıra, komut, tuzak. **Burayı bir şeyi değiştirmeden önce
 okursunuz** — çünkü buradaki her paragraf, kaldırıldığında geri gelen bir
 arızanın kaydı.

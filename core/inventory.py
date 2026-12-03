@@ -707,7 +707,7 @@ MARKS = {CANDIDATE: ("✓", "32"), WARN: ("!", "33"), REFUSE: ("✗", "31")}
 # WORDED TO WHAT IS MEASURED, NOT TO THE IDEAL. "✓" cannot promise the host
 # loses nothing: _host_cost() asks four questions, so this machine's unmounted
 # 931G disk and the discrete GPU itself both come out "✓" while handing either
-# over does cost the host something real. README.md already says it in the
+# over does cost the host something real. docs/KURULUM.md already says it in the
 # other direction -- "✓" means the host is not standing on the drive, not that
 # the drive is empty -- and a legend that promised more would contradict it.
 #

@@ -1,6 +1,6 @@
 # vfioctl — yol haritası
 
-Bu dosya projenin **nereye vardığını** tutar. *Ne yapılır* → [README](../README.md),
+Bu dosya projenin **nereye vardığını** tutar. *Ne yapılır* → [README](../README.md) ve [KURULUM.md](KURULUM.md),
 *neden böyle* → [TASARIM.md](TASARIM.md).
 
 ## Fazlar
