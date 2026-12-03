@@ -123,15 +123,24 @@ Başlamadan önce üç şey:
 vfioctl doctor
 ```
 
-Hiçbir şey yazmaz, **her makinede koşar**. Çıkış kodu: `0` kapı açık, `1`
-kapalı, `2` bu makine için profil yok. Profil eşleşmezse donanımı keşfeder ve
-profil yazmaya değip değmeyeceğini söyler.
+Hiçbir şey yazmaz, **her makinede koşar**. Çıkış kodu: `0` kapı açık ve
+yapılandırma sağlam; `1` kapı kapalı, profil eşleşmedi ya da yapılandırma
+misafirin başlamasına izin vermiyor; `2` `--profile` ile verilen ad yok.
+Profil eşleşmezse donanımı keşfeder ve profil yazmaya değip değmeyeceğini
+söyler.
 
-Rapor üç bölümdür: **sert ölçütler** (kapıyı belirler), **yumuşak ölçütler**, ve
-**seans yarısı** — grafik oturumunuzun dGPU'ya dokunup dokunmadığı. Sonuncusu
-kapıyı etkilemez ama devri belirler; geçmiyorsa `doctor` ne gerektiğini ve
-nereye kurulacağını basar. Bu yarıyı vfioctl **yazmaz**, sahibi sizin masaüstü
+Rapor dört bölümdür: **sert ölçütler** (kapıyı belirler), **yumuşak ölçütler**,
+**seans yarısı** — grafik oturumunuzun dGPU'ya dokunup dokunmadığı —, ve
+**yapılandırma**: `/etc/libvirt/qemu.conf` QEMU'yu sizin hesabınızla koşturuyor
+mu, ve `cgroup_device_acl` `/dev/kvmfr0`'ı içeriyor mu. Son ikisi kapıyı
+etkilemez. Seans yarısı geçmiyorsa `doctor` ne gerektiğini ve nereye
+kurulacağını basar; bu yarıyı vfioctl **yazmaz**, sahibi sizin masaüstü
 yapılandırmanızdır. → [Seans yarısı](docs/TASARIM.md#seans-yarısı-yazılmaz-ölçülür)
+Yapılandırma geçmiyorsa misafir başlamaz — bir `.pacnew` birleştirmesi iki
+satırı da düşürebilir (ölçüldü); ACL'i `install` geri yazar, `user`/`group`'u
+siz.
+
+Makinece okunur çıktı: `vfioctl doctor --json` → [docs/JSON.md](docs/JSON.md).
 
 **Yeni bir makine eklemek:** `profiles/` altındaki `.toml`'u kopyalayın, DMI
 dizgelerini ve PCI kimliklerini değiştirin, `doctor` koşun. Zorunlu iki şey:

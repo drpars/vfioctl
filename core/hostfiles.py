@@ -617,6 +617,22 @@ def _has_active_key(text: str) -> bool:
     return any(line.startswith(ACL_KEY) for line in text.splitlines())
 
 
+def qemu_user_group(text: str) -> tuple[str | None, str | None]:
+    """qemu.conf's active user/group lines, None for one that is not set.
+
+    Read here, never written (see the block comment above). Two readers: install
+    prints them, doctor's config half judges `user` against the account the
+    tool runs as. One parser, so the two cannot disagree about what is set.
+    """
+    user = group = None
+    for line in text.splitlines():
+        if line.startswith("user =") and user is None:
+            user = line.split("=", 1)[1].strip().strip('"')
+        elif line.startswith("group =") and group is None:
+            group = line.split("=", 1)[1].strip().strip('"')
+    return user, group
+
+
 def acl_allows_kvmfr(text: str) -> bool:
     """True when an *active* cgroup_device_acl already lists the device."""
     if not _has_active_key(text):

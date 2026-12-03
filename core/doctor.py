@@ -31,11 +31,13 @@ measure at all.
 
 from __future__ import annotations
 
+import getpass
+import json
 import os
 import sys
 from dataclasses import dataclass
 
-from . import hostfiles, lookingglass, probe, provenance, session
+from . import hostfiles, lookingglass, probe, provenance, session, sysfile
 from .profile import Profile
 from .term import paint
 
@@ -348,15 +350,22 @@ def _check_nvme_audit() -> Check:
     )
 
 
+def machine_checks(machine: probe.Machine, p: Profile | None) -> list[Check]:
+    """The gate's own questions: what this machine is."""
+    return (_checks_with_profile(machine, p) if p
+            else _checks_without_profile(machine))
+
+
+def extra_checks() -> list[Check]:
+    # Separate from machine_checks() rather than folded into it: none is a
+    # question about what this machine is -- two pieces of software agreeing,
+    # which copy of this tool is talking, a stored address still meaning the
+    # same drive -- and gate() deliberately never sees any of them. All soft.
+    return [_check_lg_release(), _check_provenance(), _check_nvme_audit()]
+
+
 def run_checks(machine: probe.Machine, p: Profile | None) -> list[Check]:
-    checks = (_checks_with_profile(machine, p) if p
-              else _checks_without_profile(machine))
-    # Appended rather than folded into either list: neither is a question about
-    # what this machine is -- one is two pieces of software agreeing, the other
-    # is which copy of this tool is talking -- and gate() deliberately never
-    # sees either.
-    return checks + [_check_lg_release(), _check_provenance(),
-                     _check_nvme_audit()]
+    return machine_checks(machine, p) + extra_checks()
 
 
 # --------------------------------------------------------------------------- #
@@ -507,6 +516,90 @@ def session_checks(dgpu: str | None, igpu: str | None) -> list[Check]:
 
 
 # --------------------------------------------------------------------------- #
+# the config half -- would a guest start, reported, never behind the gate
+# --------------------------------------------------------------------------- #
+
+CONFIG_TITLE = "Yapılandırma — misafir başlayabilir mi (kapıyı etkilemez)"
+
+
+def config_checks() -> list[Check]:
+    """Whether libvirt's qemu.conf lets a guest this tool built start.
+
+    WHY THIS EXISTS: MEASURED 2026-11-24. A .pacnew merge had dropped qemu.conf's
+    user/group lines and the whole cgroup_device_acl block. doctor said "KAPI
+    AÇIK", and the failure surfaced at build's varstore step as an error that
+    named neither cause; the next one would have been QEMU refusing
+    /dev/kvmfr0. Both are hard in the plain sense -- no guest of this tool's
+    starts while either holds -- so a failure here makes doctor exit non-zero.
+
+    WHY NOT BEHIND THE GATE. The gate asks what this machine IS, and install is
+    the writer of half of what is asked here: a gate that refused on a missing
+    ACL entry would refuse the one command that writes it. So this is its own
+    section, like session_checks(), with its own verdict.
+
+    THE TWO HALVES HAVE DIFFERENT OWNERS, AND THE REMEDIES SAY SO. `user` is not
+    this tool's to write (hostfiles' block comment) -- the remedy names the
+    line. The ACL entry is install's, so its remedy is install. Before install
+    has ever run the ACL entry is simply not there yet, and that is reported as
+    unmeasured rather than failed: the udev rule install writes beside it is
+    the witness that install did run.
+    """
+    text = sysfile.read_text(hostfiles.QEMU_CONF)
+    if text is None:
+        return [Check(
+            "qemu-conf", HARD, None, f"{hostfiles.QEMU_CONF} okunabiliyor",
+            "yok ya da okunamadı — libvirt kurulu mu?",
+        )]
+
+    checks: list[Check] = []
+    me = getpass.getuser()
+    user, group = hostfiles.qemu_user_group(text)
+    if me == "root":
+        checks.append(Check(
+            "qemu-kullanici", HARD, None, "QEMU bu kullanıcı olarak koşuyor",
+            f"user = {user or '(yok)'}; doctor root olarak koştu, kıyaslanacak "
+            "kullanıcı yok — kendi hesabınızla koşun",
+        ))
+    else:
+        checks.append(Check(
+            "qemu-kullanici", HARD, user == me, "QEMU bu kullanıcı olarak koşuyor",
+            f"user = {user or '(yok — libvirt varsayılanı, root değil)'}, "
+            f"group = {group or '(yok)'}; bu hesap: {me}"
+            + ("" if user == me else
+               " — QEMU ev dizinindeki imajı/ISO'yu, /dev/kvmfr0'ı ve "
+               "varstore dizinini bu kullanıcı olarak açar"),
+            "" if user == me else
+            f"{hostfiles.QEMU_CONF} içine (bu araç yazmaz): "
+            f'user = "{me}" ve group = "{me}", sonra: '
+            "sudo systemctl restart libvirtd",
+        ))
+
+    if hostfiles.acl_allows_kvmfr(text):
+        checks.append(Check(
+            "qemu-acl", HARD, True,
+            f"cgroup_device_acl {hostfiles.ACL_DEVICE} içeriyor",
+        ))
+    elif not hostfiles.UDEV_KVMFR.exists():
+        checks.append(Check(
+            "qemu-acl", HARD, None,
+            f"cgroup_device_acl {hostfiles.ACL_DEVICE} içeriyor",
+            f"içermiyor, ama install hiç koşmamış görünüyor "
+            f"({hostfiles.UDEV_KVMFR} yok) — onu yazan install'dur",
+            f"{provenance.command('install')}",
+        ))
+    else:
+        checks.append(Check(
+            "qemu-acl", HARD, False,
+            f"cgroup_device_acl {hostfiles.ACL_DEVICE} içeriyor",
+            "içermiyor, oysa install koşmuş — dosya sonradan değişmiş "
+            "(ölçülmüş sebep: .pacnew birleştirmesi). QEMU misafir belleğini "
+            "açamaz: Operation not permitted",
+            f"{provenance.command('install')}",
+        ))
+    return checks
+
+
+# --------------------------------------------------------------------------- #
 # the gate
 # --------------------------------------------------------------------------- #
 
@@ -564,7 +657,89 @@ def _line(c: Check) -> str:
     return f"{head}\n      {c.detail}" if c.detail else head
 
 
-def report(profile_name: str | None = None) -> int:
+def _check_dict(c: Check, section: str) -> dict:
+    """One check as the JSON contract carries it (docs/JSON.md).
+
+    THE FOUR K21 QUESTIONS, ANSWERED FOR ITS FIRST CONSUMER (vfioctl-tui):
+    `blocking` is a property, so it is written out rather than left for the
+    reader to re-derive -- a second derivation is a second answer. `severity`
+    goes out as hard/soft, not as the Turkish words the text uses. title,
+    detail and remedy are display text: they may name the invocation (K20) and
+    are not to be parsed. `key` is stable, but "dgpu" asks a narrower question
+    with a profile than without one; the top-level `profile` says which.
+    """
+    return {
+        "key": c.key,
+        "section": section,
+        "severity": "hard" if c.severity == HARD else "soft",
+        "ok": c.ok,
+        "blocking": c.blocking,
+        "title": c.title,
+        "detail": c.detail,
+        "remedy": c.remedy,
+    }
+
+
+def _report_json(machine: probe.Machine, p: Profile | None) -> int:
+    """`doctor --json`: everything report() judges, as one JSON document.
+
+    Same checks, same verdicts, same exit code as the text: a consumer that
+    reads only the exit code learns what a reader of the text learns.
+    """
+    checks = machine_checks(machine, p)
+    extras = extra_checks()
+    dgpu, igpu = _cards(machine, p)
+    session_results = session_checks(
+        dgpu.address if dgpu else None, igpu.address if igpu else None)
+    config = config_checks()
+
+    # Over machine_checks() alone -- exactly what gate() asks. The extras are
+    # all soft, so including them would not change the answer today; leaving
+    # them out keeps it from changing the day one of them is not.
+    gate_open = p is not None and not any(c.blocking for c in checks)
+    config_ok = not any(c.blocking for c in config)
+
+    ceiling = probe.guest_memory_ceiling_mib(machine)
+    limits = None
+    if ceiling:
+        limits = {
+            # memory: both ends refused by build (guard_resources).
+            "memory_mib": {"min": probe.GUEST_MIN_MEMORY_MIB, "max": ceiling,
+                           "host_reserve": probe.GUEST_HOST_RESERVE_MIB},
+            # vcpu: min and evenness refused; above max only warns.
+            "vcpu": {"min": 2, "max": max(2, machine.cpu_count), "step": 2,
+                     "max_refused": False},
+        }
+
+    doc = {
+        "schema": 1,
+        "command": "doctor",
+        "machine": {
+            "vendor": machine.dmi_vendor or None,
+            "product": machine.dmi_product or None,
+            "kernel": machine.kernel,
+            "ram_mib": machine.total_ram_kib // 1024 or None,
+            "cpus": machine.cpu_count or None,
+        },
+        "profile": ({"name": p.name, "title": p.title} if p else None),
+        "cards": {
+            "dgpu": dgpu.address if dgpu else None,
+            "igpu": igpu.address if igpu else None,
+        },
+        "gate": {"open": gate_open},
+        "config_ok": config_ok,
+        "guest_limits": limits,
+        "checks": ([_check_dict(c, "gate") for c in checks]
+                   + [_check_dict(c, "extra") for c in extras]
+                   + [_check_dict(c, "session") for c in session_results]
+                   + [_check_dict(c, "config") for c in config]),
+    }
+    json.dump(doc, sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0 if gate_open and config_ok else 1
+
+
+def report(profile_name: str | None = None, as_json: bool = False) -> int:
     machine = probe.read_machine()
     from . import profile as profile_mod
 
@@ -577,6 +752,9 @@ def report(profile_name: str | None = None) -> int:
             return 2
     else:
         p = profile_mod.select(machine.dmi_vendor, machine.dmi_product)
+
+    if as_json:
+        return _report_json(machine, p)
 
     print(f"Makine   : {machine.dmi_vendor or '?'} {machine.dmi_product or '?'}")
     print(f"Çekirdek : {machine.kernel}")
@@ -629,6 +807,13 @@ def report(profile_name: str | None = None) -> int:
         print(session.CRITERION)
         print()
         print(session.ADDRESS)
+
+    print()
+    print(paint(CONFIG_TITLE, "1"))
+    config = config_checks()
+    for c in config:
+        print(_line(c))
+    config_blocking = [c for c in config if c.blocking]
 
     blocking = [c for c in checks if c.blocking]
     warnings = [c for c in checks if c.severity == SOFT and c.ok is False]
@@ -692,4 +877,16 @@ def report(profile_name: str | None = None) -> int:
     if p.notes:
         print()
         print(p.notes)
+    if config_blocking:
+        # After the gate's verdict, not instead of it: the machine is still the
+        # class the tool claims, and install still runs -- it is the writer of
+        # one of these. What is false is that a guest would start today.
+        print()
+        print(paint(f"MİSAFİR BAŞLAMAZ — {len(config_blocking)} yapılandırma "
+                    "ölçütü geçmedi (kapıyı etkilemez):", "1;31"))
+        for c in config_blocking:
+            print(f"  - {c.title}: {c.detail}")
+            if c.remedy:
+                print(f"    {c.remedy}")
+        return 1
     return 0

@@ -70,7 +70,7 @@ HERE = Path(__file__).resolve().parent
 
 
 def cmd_doctor(args) -> int:
-    return doctor.report(args.profile)
+    return doctor.report(args.profile, as_json=args.json)
 
 
 def cmd_inventory(args) -> int:
@@ -181,6 +181,8 @@ def main() -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     d = sub.add_parser("doctor", help="makineyi ölç, hiçbir şey yazma")
+    d.add_argument("--json", action="store_true",
+                   help="makinece okunur çıktı (sözleşme: docs/JSON.md)")
     d.set_defaults(func=cmd_doctor)
 
     # No gate: it writes nothing, so like doctor it is useful precisely where

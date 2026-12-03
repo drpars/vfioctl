@@ -176,16 +176,11 @@ def qemu_user_group() -> tuple[str | None, str | None]:
     They belong to whatever made this machine a virtualisation host; passthrough
     is not the reason they exist. But when QEMU runs as root the guest's disk
     and ISOs have to live somewhere root can read, so a reader of this tool's
-    output should be told which world they are in.
+    output should be told which world they are in. doctor judges the same two
+    lines (its config half); the parser is hostfiles.qemu_user_group().
     """
-    text = sysfile.read_text(hostfiles.QEMU_CONF) or ""
-    user = group = None
-    for line in text.splitlines():
-        if line.startswith("user =") and user is None:
-            user = line.split("=", 1)[1].strip().strip('"')
-        elif line.startswith("group =") and group is None:
-            group = line.split("=", 1)[1].strip().strip('"')
-    return user, group
+    return hostfiles.qemu_user_group(
+        sysfile.read_text(hostfiles.QEMU_CONF) or "")
 
 
 # --------------------------------------------------------------------------- #
