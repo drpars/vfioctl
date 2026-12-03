@@ -124,10 +124,11 @@ package() {
 		mode=${entry%% *}
 		path=${entry#*$'\t'}
 
-		# Documentation and packaging: installed elsewhere below, or not at
-		# all. Anything not named here ships, which is the safe direction.
+		# Documentation, packaging and tests: installed elsewhere below, or
+		# not at all. Anything not named here ships, which is the safe
+		# direction.
 		case "$path" in
-		.git*|CLAUDE.md|LICENSE|PKGBUILD|README.md|docs/*) continue ;;
+		.git*|CLAUDE.md|LICENSE|PKGBUILD|README.md|docs/*|tests/*) continue ;;
 		esac
 
 		case "$mode" in
@@ -154,6 +155,9 @@ package() {
 
 	install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 	install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+	# The README is a front page since 2026-12-03; the step-by-step guide it
+	# points at is the part someone without network access actually needs.
+	install -Dm644 docs/KURULUM.md "$pkgdir/usr/share/doc/$pkgname/KURULUM.md"
 	install -Dm644 docs/bluetooth-code10.md \
 		"$pkgdir/usr/share/doc/$pkgname/bluetooth-code10.md"
 }

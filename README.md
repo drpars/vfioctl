@@ -15,6 +15,10 @@ vfioctl bu kurulumu elle yapılan onlarca adımdan **birkaç komuta** indirir:
 makinenin uygun olup olmadığını ölçer, host tarafını kurar, Windows'u boş bir
 diske gözetimsiz kurar ve kartı devreder.
 
+Komut satırı yerine menü isterseniz: **[vfioctl-tui](https://github.com/drpars/vfioctl-tui)**
+— aynı komutları bir terminal arayüzünden, her birini çalıştırmadan önce
+göstererek koşturur.
+
 ## Bende çalışır mı?
 
 Kesin cevabı tek komut verir — hiçbir şey yazmaz, her makinede koşar:
@@ -148,6 +152,9 @@ klonda bir kez, sızıntı taramasını bağlamak için:
 ```sh
 git config core.hooksPath .githooks
 ```
+
+Belgelerdeki komutların, adım numaralarının ve bağlantıların araçla uyumunu
+sınamak için: `python3 -m unittest discover -s tests`.
 
 Kişisel hiçbir değer (parola, hesap adı, ISO yolu) depoya girmez; çalışma
 anında verilir, üretilen dosyalar `~/.images/` altında makine-yerel kalır.
