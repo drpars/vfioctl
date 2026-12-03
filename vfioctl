@@ -153,18 +153,40 @@ def cmd_guest(head: list[str], rest: list[str]) -> int:
               f"`{provenance.command('guest', 'passthrough', '--profile', '<ad>')}`",
               file=sys.stderr)
         return 2
+    return _guest_module().main(rest)
+
+
+def _guest_module():
+    """guest/build.py, loaded by path (it is a directory, not a package)."""
     path = HERE / "guest" / "build.py"
     spec = importlib.util.spec_from_file_location("vfioctl_guest_build", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.main(rest)
+    return module
+
+
+def cmd_schema(args) -> int:
+    """The whole command tree as JSON, walked from the live parsers (D1)."""
+    import json
+    from core import schema
+
+    json.dump(schema.tree(root_parser(), _guest_module().build_parser()),
+              sys.stdout, ensure_ascii=False, indent=2)
+    sys.stdout.write("\n")
+    return 0
 
 
 def main() -> int:
     split = split_guest(sys.argv[1:])
     if split is not None:
         return cmd_guest(*split)
+    args = root_parser().parse_args()
+    return args.func(args)
 
+
+def root_parser() -> argparse.ArgumentParser:
+    """The root parser, built and not run -- main() parses with it and
+    `schema` walks it, so the two cannot describe different flags."""
     parser = argparse.ArgumentParser(
         prog="vfioctl",
         description="VFIO GPU passthrough kurulumunu kur, ölç ve sür",
@@ -241,8 +263,11 @@ def main() -> int:
                                  "kendi yardımı: guest --help",
                    add_help=False)
 
-    args = parser.parse_args()
-    return args.func(args)
+    sc = sub.add_parser("schema", help="komut ağacını ve tüm seçenekleri JSON "
+                                       "olarak dök (sözleşme: docs/JSON.md)")
+    sc.set_defaults(func=cmd_schema)
+
+    return parser
 
 
 if __name__ == "__main__":

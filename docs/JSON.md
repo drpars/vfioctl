@@ -129,6 +129,36 @@ Bayraksız `usb`'nin tablosu. `--attach`/`--detach` ile birlikte verilmez
 Seçilebilir liste için: `in_guest` ise `--detach <ids>`; değilse ve
 `verdict != refuse` ve `!ambiguous` ise `--attach <ids>`.
 
+## `vfioctl schema`
+
+Bayraksız, her zaman JSON. Komut satırını ayrıştıran **aynı** argparse
+nesnelerinden (`root_parser()` + `guest/build.py`'nin `build_parser()`)
+yürünür; ikinci bir bayrak listesi yoktur, yani vfioctl'e eklenen bayrak
+burada kendiliğinden görünür.
+
+`parser` kökü bir **ayrıştırıcı düğümüdür**, `commands` altındakiler de:
+
+| Anahtar | Anlam |
+|---|---|
+| `prog`, `description`, `help` | görüntü metni (`help` alt komutun listede görünen satırı) |
+| `options[]`, `positionals[]` | aşağıdaki seçenek nesnesi |
+| `exclusive_groups[]` | `required`, `dests` — bugün hiç yok |
+| `commands` | alt komut adı → düğüm, ya da `null`; `commands_required` |
+
+Seçenek nesnesi: `dest`, `flags` (`["--memory"]`), `kind` (`flag` ·
+`flag-false` · `value` · `append` · `count` · `const`), `type` (`str`, `int`,
+`bool`, `domain_name` — sonuncusu `/` içermeyen ad), `default`, `choices`,
+`metavar`, `nargs`, `required`, `hidden` (yardımda gösterilmeyen seçenek),
+`help` (`hidden` ise `null`).
+
+**Seçeneğin yeri komut satırındaki yeridir:** kökün `--profile`'ı alt
+komuttan **önce**, `guest`'in `--name`/`--disk`'i `guest`'ten sonra ama
+alt komuttan **önce** gelir (`vfioctl guest --name X build …`).
+
+*Ölçüm (2026-12-03, `d0a7e4f` sonrası):* 8 kök + 14 `guest` komutu, 66
+seçenek — kaynaktaki `add_argument(` sayısıyla birebir (r110'da 60; DEVIR'in
+"59"u `--help`'te görünmeyen `uninstall --kvmfr-mb`'yi saymıyordu).
+
 ## `vfioctl guest images --win-iso <iso> --json`
 
 ISO'nun `sources/install.wim` (ya da `.esd`) dosyasındaki imajlar. ISO yoksa ya

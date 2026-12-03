@@ -6055,6 +6055,29 @@ def main(argv: list[str] | None = None) -> int:
     built, which is why prog= has to be spelled out -- argparse would otherwise
     name the program after this file and print help nobody can copy.
     """
+    p = build_parser()
+    a = p.parse_args(argv)
+
+    # THE SEARCH IS THE INSTALLING ROUND'S, AND SO IS ITS REFUSAL. An adopting
+    # round attaches no media at all, so "no Windows ISO on this machine" says
+    # nothing about whether it can run -- dying here would refuse a round whose
+    # whole point is that the install already happened somewhere else.
+    if getattr(a, "win_iso", None) == "" and not getattr(a, "adopt", False):
+        found = sorted(Path.home().glob("İndirilenler/*windows*11*.iso"))
+        if not found:
+            die("Windows ISO'su bulunamadı, --win-iso ile ver")
+        a.win_iso = str(found[-1])
+
+    return a.func(a)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """The guest side's parser, built and not run.
+
+    Separate from main() so that `vfioctl schema` can walk the same object the
+    command line is parsed with (D1) -- a second description of the flags would
+    be a second answer, and the copy nobody runs is the one that drifts.
+    """
     if str(HERE.parent) not in sys.path:
         sys.path.insert(0, str(HERE.parent))
     from core import provenance
@@ -6303,16 +6326,4 @@ def main(argv: list[str] | None = None) -> int:
                         "diske hiçbir kipte yazmaz)")
     c.set_defaults(func=cmd_clean)
 
-    a = p.parse_args(argv)
-
-    # THE SEARCH IS THE INSTALLING ROUND'S, AND SO IS ITS REFUSAL. An adopting
-    # round attaches no media at all, so "no Windows ISO on this machine" says
-    # nothing about whether it can run -- dying here would refuse a round whose
-    # whole point is that the install already happened somewhere else.
-    if getattr(a, "win_iso", None) == "" and not getattr(a, "adopt", False):
-        found = sorted(Path.home().glob("İndirilenler/*windows*11*.iso"))
-        if not found:
-            die("Windows ISO'su bulunamadı, --win-iso ile ver")
-        a.win_iso = str(found[-1])
-
-    return a.func(a)
+    return p
