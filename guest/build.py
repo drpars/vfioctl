@@ -3196,6 +3196,157 @@ def _stage_crlf(src_path: Path, dst_path: Path) -> None:
     dst_path.write_bytes(src.replace("\r\n", "\n").replace("\n", "\r\n").encode("utf-8"))
 
 
+# --------------------------------------------------------------------------- #
+# which images the Windows ISO carries -- the values --image-name may take
+# --------------------------------------------------------------------------- #
+
+SEVENZIP, SEVENZIP_PACKAGE = "7z", "7zip"
+WIM_MAGIC = b"MSWIM\0\0\0"
+WIM_HEADER_SIZE = 208
+WIM_XML_RESHDR = 72            # offset of rhXmlData in the header
+WIM_RESHDR_COMPRESSED = 0x04
+
+
+class IsoImagesError(Exception):
+    """The ISO's image list could not be read; the message says why."""
+
+
+def _read_exact(stream, n: int) -> bytes:
+    data = stream.read(n)
+    if len(data) != n:
+        raise IsoImagesError(f"imaj dosyası beklenenden kısa ({len(data)}/{n} bayt)")
+    return data
+
+
+def iso_images(iso: Path) -> tuple[str, list[dict]]:
+    """(path of the install image inside the ISO, its images in index order).
+
+    WHY THE NAME AND NOT THE INDEX. Both places that pick the edition -- the
+    answer file's /IMAGE/NAME and pe-install.cmd's `dism /Name:` -- select by
+    NAME, and the index differs between media (DEFAULT_IMAGE_NAME's comment).
+    DISPLAYNAME is localised and EDITIONID is what Windows calls itself; both
+    ride along for a reader, neither is what --image-name takes.
+
+    HOW IT IS READ WITHOUT EXTRACTING 7.6 GB. A Windows ISO keeps its content in
+    UDF, which xorriso does not read, so 7z streams the member. The WIM header
+    (the first 208 bytes) says where the XML metadata sits -- at the very end,
+    16 KiB, stored uncompressed -- and the stream is read up to it and then
+    dropped. Measured 2026-12-03 on the tr-TR 25H2 media: header in 0.03 s, the
+    whole walk 8.5 s, six images, Pro at index 4 -- the same six the 2026-08-05
+    reading found. An .esd is accepted on the same header; ITS XML WAS NOT
+    MEASURED, and a compressed one is refused rather than guessed at.
+    """
+    if not shutil.which(SEVENZIP):
+        raise IsoImagesError(f"'{SEVENZIP}' kurulu değil -- sudo pacman -S "
+                             f"{SEVENZIP_PACKAGE}")
+    listing = run([SEVENZIP, "l", "-slt", str(iso), "sources/install.*"],
+                  check=False)
+    members = [line.split("=", 1)[1].strip()
+               for line in listing.stdout.splitlines()
+               if line.startswith("Path = sources/install.")]
+    members = [m for m in members if m.lower().endswith((".wim", ".esd"))]
+    if not members:
+        raise IsoImagesError(f"{iso} içinde sources/install.wim ya da "
+                             f"install.esd yok (7z rc={listing.returncode})")
+    member = members[0]
+
+    proc = subprocess.Popen([SEVENZIP, "x", "-so", str(iso), member],
+                            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        head = _read_exact(proc.stdout, WIM_HEADER_SIZE)
+        if head[:8] != WIM_MAGIC:
+            raise IsoImagesError(f"{member} bir WIM/ESD başlığı taşımıyor")
+        raw, offset, _ = struct.unpack_from("<QQQ", head, WIM_XML_RESHDR)
+        size, flags = raw & ((1 << 56) - 1), raw >> 56
+        if flags & WIM_RESHDR_COMPRESSED:
+            raise IsoImagesError(f"{member}: XML meta verisi sıkıştırılmış -- "
+                                 "bu okuyucu onu çözmüyor")
+        remaining = offset - WIM_HEADER_SIZE
+        while remaining > 0:
+            chunk = proc.stdout.read(min(remaining, 1 << 20))
+            if not chunk:
+                raise IsoImagesError(f"{member}: XML'e varmadan akış bitti")
+            remaining -= len(chunk)
+        data = _read_exact(proc.stdout, size)
+    finally:
+        proc.kill()
+        proc.wait()
+
+    try:
+        root = ElementTree.fromstring(data.decode("utf-16"))
+    except (UnicodeDecodeError, ElementTree.ParseError) as e:
+        raise IsoImagesError(f"{member}: XML meta verisi okunamadı ({e})")
+    images = [{
+        "index": int(element.get("INDEX") or 0),
+        "name": element.findtext("NAME"),
+        "display_name": element.findtext("DISPLAYNAME"),
+        "edition_id": element.findtext("WINDOWS/EDITIONID"),
+    } for element in root.findall("IMAGE")]
+    return member, sorted(images, key=lambda i: i["index"])
+
+
+def cmd_images(a):
+    """List the images in --win-iso: the values `build --image-name` takes (D5).
+
+    The ISO is vfioctl's input, so its reading stays here: a front end that ran
+    7z or wiminfo itself would be a second answer, and the .wim/.esd split is
+    one it would have to learn twice.
+    """
+    iso = Path(a.win_iso)
+    if not iso.is_file():
+        die(f"ISO yok: {iso}")
+    try:
+        member, images = iso_images(iso)
+    except IsoImagesError as e:
+        die(str(e))
+    if a.json:
+        return emit_json({"schema": 1, "command": "guest images",
+                          "iso": str(iso), "member": member, "images": images})
+    print(f"ISO   : {iso}")
+    print(f"imaj  : {member} ({len(images)} imaj)")
+    for image in images:
+        extra = image["edition_id"] or ""
+        if image["display_name"] and image["display_name"] != image["name"]:
+            extra = f"{image['display_name']}; {extra}" if extra else image["display_name"]
+        print(f"  {image['index']:>2}  {image['name']}"
+              + (f"  ({extra})" if extra else ""))
+    print()
+    print(f"seçim : --image-name \"<ad>\" (varsayılan: \"{DEFAULT_IMAGE_NAME}\")")
+    return 0
+
+
+def check_image_name(iso: Path, name: str) -> None:
+    """Refuse an --image-name the ISO does not carry, before anything is wiped.
+
+    Without this the typo surfaces inside Windows Setup -- or in WinPE's dism,
+    with --disable-defender -- after the disk has been recreated and the guest
+    started. An ISO this cannot read is a warning, not a refusal: the reader is
+    a convenience in front of Setup, and Setup is still the judge.
+
+    CASE IS NOT PART OF THE REFUSAL. Whether Setup's NAME match ignores case
+    was not measured, so a name that differs only in case passes with a line
+    saying so rather than being refused on an unmeasured rule.
+    """
+    say("ISO'daki imaj adları okunuyor (--image-name denetimi, ~10 sn)")
+    try:
+        _, images = iso_images(iso)
+    except IsoImagesError as e:
+        say(f"UYARI: imaj listesi okunamadı, --image-name denetlenmedi: {e}")
+        return
+    names = [i["name"] for i in images if i["name"]]
+    if name in names:
+        return
+    folded = [n for n in names if n.casefold() == name.casefold()]
+    if folded:
+        say(f"UYARI: --image-name \"{name}\" ISO'da yalnız büyük/küçük harf "
+            f"farkıyla var (\"{folded[0]}\") -- Setup'ın bunu kabul edip "
+            f"etmediği ölçülmedi.")
+        return
+    die(f"--image-name \"{name}\" bu ISO'da yok. Var olanlar: "
+        + ", ".join(f'"{n}"' for n in names)
+        + f". Liste: {self_cmd('guest', 'images', '--win-iso', str(iso))}")
+
+
 def build_unattend_iso(workdir: Path, unattend_xml: str, out_iso: Path,
                        *, debloat: bool = False, disable_defender: bool = False,
                        image_name: str = ""):
@@ -5031,6 +5182,7 @@ def cmd_build(a):
         for iso in (win_iso, virtio_iso):
             if not iso.is_file():
                 die(f"ISO yok: {iso}")
+        check_image_name(win_iso, a.image_name)
 
     # Before the password prompt, not after: the round's irreversible half is
     # the drive, and a question asked after somebody has typed a password is a
@@ -5960,7 +6112,10 @@ def main(argv: list[str] | None = None) -> int:
                         "cores=vcpu/2 eşleştiriyor)")
     b.add_argument("--locale", default="tr-TR")
     b.add_argument("--timezone", default="Turkey Standard Time")
-    b.add_argument("--image-name", default=DEFAULT_IMAGE_NAME)
+    b.add_argument("--image-name", default=DEFAULT_IMAGE_NAME,
+                   help="kurulacak sürümün ISO'daki adı (NAME); geçerli "
+                        "değerler: guest images --win-iso <iso>. Disk "
+                        "silinmeden önce ISO'ya karşı denetlenir")
     b.add_argument("--hostname", default="")
     b.add_argument("--user", default="")
     b.add_argument("--password", default="",
@@ -6094,6 +6249,14 @@ def main(argv: list[str] | None = None) -> int:
     st.add_argument("--yes", action="store_true",
                     help="düz VT uyarısını sorma")
     st.set_defaults(func=lambda a: guest_setup(a, a.name))
+
+    im = sub.add_parser("images",
+                        help="Windows ISO'sundaki imajları listele "
+                             "(build --image-name'in değerleri)")
+    im.add_argument("--win-iso", required=True, help="Windows kurulum ISO'su")
+    im.add_argument("--json", action="store_true",
+                    help="makinece okunur çıktı (sözleşme: docs/JSON.md)")
+    im.set_defaults(func=cmd_images)
 
     u = sub.add_parser("usb", help="koşan misafire USB aygıtı ödünç ver / geri al")
     u.add_argument("--attach", metavar="VENDOR:PRODUCT", default="",

@@ -87,6 +87,7 @@ depends=(
 optdepends=(
 	'qemu-img: building a guest from scratch (vfioctl guest build)'
 	'libisoburn: building the unattended install ISO (xorriso)'
+	'7zip: listing the Windows ISO images (guest images, build --image-name check)'
 	'looking-glass: the host half of Looking Glass, and the version check'
 	'nvidia-utils: nvidia-smi, used by selftest to name what still holds the card'
 	'swtpm: TPM for the Windows 11 guest'

@@ -129,6 +129,17 @@ Bayraksız `usb`'nin tablosu. `--attach`/`--detach` ile birlikte verilmez
 Seçilebilir liste için: `in_guest` ise `--detach <ids>`; değilse ve
 `verdict != refuse` ve `!ambiguous` ise `--attach <ids>`.
 
+## `vfioctl guest images --win-iso <iso> --json`
+
+ISO'nun `sources/install.wim` (ya da `.esd`) dosyasındaki imajlar. ISO yoksa ya
+da okunamazsa rc=1, stderr. `7z` gerekir (paket `7zip`); ~5–10 sn sürer.
+
+| Anahtar | Anlam |
+|---|---|
+| `iso` | verilen yol |
+| `member` | ISO içindeki imaj dosyası (`sources/install.wim`) |
+| `images[]` | dizin sırasıyla: `index` (int), `name` — **`--image-name`'e verilen değer budur** —, `display_name` (yerelleştirilmiş olabilir), `edition_id` (`Professional` gibi) |
+
 *Ölçüm kapsamı (2026-12-03):* iki komut kapalı ve tanımsız domain'le koşturuldu;
 koşan misafir dalları (`holder: guest`, dolu `usb`/`nvme`, `in_guest: true`,
 `missing_from_host`) koşturulmadı — aynı yardımcıların metin kipindeki

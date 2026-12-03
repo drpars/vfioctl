@@ -881,6 +881,7 @@ silinmez, listelenir.
 | `install [--check]` | host tarafının dokuz parçası | `/etc` |
 | `uninstall` | kurulanı geri alır | `/etc` |
 | `selftest` | N tur gerçek devir, yargılanmış | hayır (günlük) |
+| `guest images --win-iso <iso>` | ISO'daki sürümleri listeler — `--image-name`'in değerleri (`build` aynı listeyle disk silinmeden önce denetler) | hayır |
 | `guest build` | boş diskten kurulu Windows'a | domain + imaj |
 | `guest build --debloat` | kurulumda uygulama kataloğu + telemetri + tweak'leri kırpar | misafir (specialize) |
 | `guest build --disable-defender` | imajı WinPE'de kendisi uygular, Defender'ı offline kovanda kapatır | misafir (windowsPE) |
