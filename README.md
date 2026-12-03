@@ -50,7 +50,12 @@ ikisi aynı şeydir, **ama bir istisnayla**: `install --check`'in hükmü kurulu
 koda göredir, o yüzden doğrulama kurulu komutla yapılır.
 
 **Otomatik güncelleme kanalı yoktur.** Araç AUR'da değil, yani `pacman -Syu` onu
-tazelemez; güncelleme `git pull && makepkg -si`.
+tazelemez; güncelleme `git pull && ./install-local.sh`. Betik `makepkg -si`'nin
+sormadıklarını sorar: commit edilmemiş değişiklik varsa reddeder (paket HEAD'in
+sürümünü taşır ama içeriği çalışma ağacından alır), kurulumdan sonra `pacman -Q`
+ile sürümü geri okur, kurulu koda `install --check` koşturur (yalnız okur;
+`/etc`'ye yazmak `vfioctl install`'dur) ve eski paketlerin en yeni ikisini
+bırakır. Kurulu sürüm zaten HEAD ise derlemez (`--force` derler).
 
 Yeni bir klonda bir kez, sızıntı taramasını bağlamak için:
 
